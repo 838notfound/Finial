@@ -27,9 +27,8 @@ fun FinialTheme(
         useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !darkTheme -> FinialLegacyLightFallback
         darkTheme -> FinialBrandDarkColorScheme
-        else -> FinialBrandLightColorScheme
+        else -> FinialExpressiveLightFallback
     }
 
     MaterialExpressiveTheme(

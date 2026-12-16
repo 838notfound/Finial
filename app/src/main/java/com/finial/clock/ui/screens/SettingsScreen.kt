@@ -1,12 +1,6 @@
 package com.finial.clock.ui.screens
 
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,7 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -58,7 +51,8 @@ import com.finial.clock.ui.components.BackgroundPermissionChecklist
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(
-    bottomOverlayClearance: Dp,
+    contentBottomPadding: Dp,
+    showFabClearance: Boolean,
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel()
 ) {
@@ -67,7 +61,6 @@ fun SettingsScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
     val itemPlacementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val spatialSizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val fadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -103,7 +96,7 @@ fun SettingsScreen(
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = bottomOverlayClearance)
+                modifier = Modifier.padding(bottom = contentBottomPadding)
             )
         }
     ) { innerPadding ->
@@ -115,7 +108,7 @@ fun SettingsScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 8.dp,
-                bottom = bottomOverlayClearance + 24.dp
+                bottom = contentBottomPadding + if (showFabClearance) 88.dp else 24.dp
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -166,9 +159,9 @@ fun SettingsScreen(
                             Text(text = "Dynamic Material You", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    "Adapt palette from wallpaper or use Finial sage theme"
+                                    "Adapt palette from wallpaper or use Material Expressive theme"
                                 } else {
-                                    "Using Finial Material Expressive palette (Android 12+ for wallpaper colors)"
+                                    "Using Material Expressive fallback palette (Android 12+ for wallpaper colors)"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -187,9 +180,7 @@ fun SettingsScreen(
             item(key = "auto_connect_media") {
                 SettingsSection(
                     title = "Auto-Connect & Media Bridge",
-                    modifier = Modifier
-                        .animateItem(placementSpec = itemPlacementSpec)
-                        .animateContentSize(animationSpec = spatialSizeSpec)
+                    modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
                 ) {
                     Row(
                         modifier = Modifier
@@ -238,17 +229,19 @@ fun SettingsScreen(
                             onCheckedChange = { viewModel.setMediaBridgeEnabled(it) }
                         )
                     }
+                }
+            }
 
-                    AnimatedVisibility(
-                        visible = settings.autoConnectOnBootAndWifi || settings.mediaBridgeEnabled,
-                        enter = fadeIn(fadeSpec) + expandVertically(spatialSizeSpec),
-                        exit = fadeOut(fadeSpec) + shrinkVertically(spatialSizeSpec)
-                    ) {
-                        BackgroundPermissionChecklist(
-                            permissions = uiState.backgroundPermissions,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            if (settings.autoConnectOnBootAndWifi || settings.mediaBridgeEnabled) {
+                item(key = "auto_connect_permissions") {
+                    BackgroundPermissionChecklist(
+                        permissions = uiState.backgroundPermissions,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = fadeSpec,
+                            placementSpec = itemPlacementSpec,
+                            fadeOutSpec = fadeSpec
                         )
-                    }
+                    )
                 }
             }
 

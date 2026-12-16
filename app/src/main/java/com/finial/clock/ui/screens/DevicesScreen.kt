@@ -1,12 +1,6 @@
 package com.finial.clock.ui.screens
 
 import android.content.Intent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,7 +54,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -73,13 +66,13 @@ import com.finial.clock.ui.theme.tabular
 fun DevicesScreen(
     uiState: PlinthUiState,
     viewModel: PlinthViewModel,
-    bottomOverlayClearance: Dp,
+    contentBottomPadding: Dp,
+    showFabClearance: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val itemPlacementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val spatialSizeSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val fadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     var manualHostPort by rememberSaveable(uiState.endpoint?.key) {
         mutableStateOf(uiState.endpoint?.key ?: "")
@@ -116,7 +109,7 @@ fun DevicesScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 8.dp,
-                bottom = bottomOverlayClearance + 24.dp
+                bottom = contentBottomPadding + if (showFabClearance) 88.dp else 24.dp
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -127,8 +120,11 @@ fun DevicesScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateItem(placementSpec = itemPlacementSpec)
-                            .animateContentSize(animationSpec = spatialSizeSpec),
+                            .animateItem(
+                                fadeInSpec = fadeSpec,
+                                placementSpec = itemPlacementSpec,
+                                fadeOutSpec = fadeSpec
+                            ),
                         shape = MaterialTheme.shapes.extraLarge,
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -162,7 +158,8 @@ fun DevicesScreen(
                             if (status != null) {
                                 Surface(
                                     shape = MaterialTheme.shapes.large,
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -231,8 +228,11 @@ fun DevicesScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem(placementSpec = itemPlacementSpec)
-                        .animateContentSize(animationSpec = spatialSizeSpec),
+                        .animateItem(
+                            fadeInSpec = fadeSpec,
+                            placementSpec = itemPlacementSpec,
+                            fadeOutSpec = fadeSpec
+                        ),
                     shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow
                 ) {
@@ -398,8 +398,7 @@ fun DevicesScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem(placementSpec = itemPlacementSpec)
-                        .animateContentSize(animationSpec = spatialSizeSpec),
+                        .animateItem(placementSpec = itemPlacementSpec),
                     shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainerLow
                 ) {
@@ -430,16 +429,20 @@ fun DevicesScreen(
                                 onCheckedChange = { viewModel.setAutoConnectOnBootAndWifi(it) }
                             )
                         }
-
-                        AnimatedVisibility(
-                            visible = uiState.settings.autoConnectOnBootAndWifi ||
-                                !uiState.backgroundPermissions.allCoreGranted,
-                            enter = fadeIn(fadeSpec) + expandVertically(spatialSizeSpec),
-                            exit = fadeOut(fadeSpec) + shrinkVertically(spatialSizeSpec)
-                        ) {
-                            BackgroundPermissionChecklist(permissions = uiState.backgroundPermissions)
-                        }
                     }
+                }
+            }
+
+            if (uiState.settings.autoConnectOnBootAndWifi || !uiState.backgroundPermissions.allCoreGranted) {
+                item(key = "autostart_checklist") {
+                    BackgroundPermissionChecklist(
+                        permissions = uiState.backgroundPermissions,
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = fadeSpec,
+                            placementSpec = itemPlacementSpec,
+                            fadeOutSpec = fadeSpec
+                        )
+                    )
                 }
             }
         }

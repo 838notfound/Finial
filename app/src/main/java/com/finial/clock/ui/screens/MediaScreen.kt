@@ -1,15 +1,9 @@
 package com.finial.clock.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -81,16 +75,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -108,13 +100,13 @@ import java.util.Locale
 fun MediaScreen(
     uiState: PlinthUiState,
     viewModel: PlinthViewModel,
-    bottomOverlayClearance: Dp,
+    contentBottomPadding: Dp,
+    showFabClearance: Boolean,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val itemPlacementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val verticalSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -179,18 +171,21 @@ fun MediaScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
-                    bottom = bottomOverlayClearance + 24.dp
+                    bottom = contentBottomPadding + if (showFabClearance) 88.dp else 24.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                item(key = "media_sync_bar") {
-                    AnimatedVisibility(
-                        visible = uiState.isSyncing,
-                        enter = fadeIn(effectsSpec) + expandVertically(verticalSpatialSpec),
-                        exit = fadeOut(effectsSpec) + shrinkVertically(verticalSpatialSpec),
-                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
-                    ) {
-                        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (uiState.isSyncing) {
+                    item(key = "media_sync_bar") {
+                        LinearWavyProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = effectsSpec,
+                                    placementSpec = itemPlacementSpec,
+                                    fadeOutSpec = effectsSpec
+                                )
+                        )
                     }
                 }
 
@@ -346,13 +341,10 @@ private fun PlinthNowPlayingCard(
     modifier: Modifier = Modifier
 ) {
     val activeMedia = media?.takeIf { it.active }
-    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = spatialSpec),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -428,13 +420,14 @@ private fun ActiveMediaPlayerBody(
     onCommand: (String, Long?) -> Unit,
     onClearMedia: () -> Unit
 ) {
-    val trackMotionSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val fadeSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    val artworkScale by animateFloatAsState(
+    val artworkScale = animateFloatAsState(
         targetValue = if (media.isPlaying) 1.0f else 0.93f,
         animationSpec = MaterialTheme.motionScheme.slowSpatialSpec(),
         label = "artworkBreathScale"
     )
+    val artworkShape = MaterialTheme.shapes.large
+    val fallbackArtworkShape = MaterialShapes.Cookie9Sided.toShape()
 
     val decodedArtwork = remember(media.title, media.artworkRevision, media.artworkBase64) {
         ArtworkEncoder.decodeBase64ToBitmap(media.artworkBase64)
@@ -489,19 +482,27 @@ private fun ActiveMediaPlayerBody(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(92.dp)
-                            .scale(artworkScale)
-                            .clip(MaterialTheme.shapes.large)
+                            .graphicsLayer {
+                                val s = artworkScale.value
+                                scaleX = s
+                                scaleY = s
+                                shape = artworkShape
+                                clip = true
+                            }
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                     )
                 } else {
                     Box(
                         modifier = Modifier
                             .size(92.dp)
-                            .scale(artworkScale)
-                            .background(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = MaterialShapes.Cookie9Sided.toShape()
-                            ),
+                            .graphicsLayer {
+                                val s = artworkScale.value
+                                scaleX = s
+                                scaleY = s
+                                shape = fallbackArtworkShape
+                                clip = true
+                            }
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -517,8 +518,7 @@ private fun ActiveMediaPlayerBody(
             AnimatedContent(
                 targetState = Triple(media.title, media.artist, media.album),
                 transitionSpec = {
-                    (fadeIn(fadeSpec) + slideInVertically(trackMotionSpec) { it / 4 }) togetherWith
-                        (fadeOut(fadeSpec) + slideOutVertically(trackMotionSpec) { -it / 4 })
+                    fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
                 },
                 modifier = Modifier.weight(1f),
                 label = "trackMetadata"
@@ -738,13 +738,10 @@ private fun PhoneMediaBridgeCard(
     onOpenNotificationAccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = spatialSpec),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
@@ -847,11 +844,7 @@ private fun PhoneMediaBridgeCard(
                 }
             }
 
-            AnimatedVisibility(
-                visible = enabled && !hasNotificationAccess,
-                enter = fadeIn(effectsSpec) + expandVertically(spatialSpec),
-                exit = fadeOut(effectsSpec) + shrinkVertically(spatialSpec)
-            ) {
+            if (enabled && !hasNotificationAccess) {
                 FilledTonalButton(
                     onClick = onOpenNotificationAccess,
                     modifier = Modifier.fillMaxWidth()

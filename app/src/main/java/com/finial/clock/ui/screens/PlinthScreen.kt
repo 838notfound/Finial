@@ -3,13 +3,10 @@ package com.finial.clock.ui.screens
 import android.content.Intent
 import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -64,21 +62,24 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.finial.clock.domain.NextAlarmCalculator
 import com.finial.clock.domain.PlinthAlarm
 import com.finial.clock.domain.PlinthEndpoint
 import com.finial.clock.domain.PlinthStatus
+import com.finial.clock.domain.PlinthStatusMedia
 import com.finial.clock.ui.components.formatEpochParts
 import com.finial.clock.ui.components.formatHourMinuteParts
 import com.finial.clock.ui.theme.tabular
@@ -89,14 +90,14 @@ import java.time.ZoneId
 fun PlinthScreen(
     uiState: PlinthUiState,
     viewModel: PlinthViewModel,
-    bottomOverlayClearance: Dp,
-    modifier: Modifier = Modifier,
-    onOpenMediaTab: () -> Unit = {}
+    contentBottomPadding: Dp,
+    showFabClearance: Boolean,
+    onOpenMediaTab: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val itemPlacementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-    val verticalSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
     val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
     val plinthStatus = uiState.status
@@ -173,18 +174,21 @@ fun PlinthScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
-                    bottom = bottomOverlayClearance + 24.dp
+                    bottom = contentBottomPadding + if (showFabClearance) 88.dp else 24.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                item(key = "sync_bar") {
-                    AnimatedVisibility(
-                        visible = uiState.isSyncing,
-                        enter = fadeIn(effectsSpec) + expandVertically(verticalSpatialSpec),
-                        exit = fadeOut(effectsSpec) + shrinkVertically(verticalSpatialSpec),
-                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
-                    ) {
-                        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (uiState.isSyncing) {
+                    item(key = "sync_bar") {
+                        LinearWavyProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = effectsSpec,
+                                    placementSpec = itemPlacementSpec,
+                                    fadeOutSpec = effectsSpec
+                                )
+                        )
                     }
                 }
 
@@ -195,25 +199,27 @@ fun PlinthScreen(
                             isDiscovering = uiState.isDiscovering,
                             onSelect = { viewModel.selectDiscoveredEndpoint(it) },
                             onManualClick = { viewModel.openConnectionSheet() },
-                            modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = effectsSpec,
+                                placementSpec = itemPlacementSpec,
+                                fadeOutSpec = effectsSpec
+                            )
                         )
                     }
                 } else {
-                    item(key = "conn_error") {
-                        AnimatedVisibility(
-                            visible = uiState.connectionError != null,
-                            enter = fadeIn(effectsSpec) + expandVertically(verticalSpatialSpec),
-                            exit = fadeOut(effectsSpec) + shrinkVertically(verticalSpatialSpec),
-                            modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
-                        ) {
-                            uiState.connectionError?.let { errorMsg ->
-                                PlinthReachabilityBanner(
-                                    error = errorMsg,
-                                    isStale = uiState.isOfflineStale,
-                                    onRetry = { viewModel.refreshNow() },
-                                    onEditEndpoint = { viewModel.openConnectionSheet() }
+                    if (uiState.connectionError != null) {
+                        item(key = "conn_error") {
+                            PlinthReachabilityBanner(
+                                error = uiState.connectionError,
+                                isStale = uiState.isOfflineStale,
+                                onRetry = { viewModel.refreshNow() },
+                                onEditEndpoint = { viewModel.openConnectionSheet() },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = effectsSpec,
+                                    placementSpec = itemPlacementSpec,
+                                    fadeOutSpec = effectsSpec
                                 )
-                            }
+                            )
                         }
                     }
 
@@ -225,9 +231,27 @@ fun PlinthScreen(
                                 plinthZone = plinthZone,
                                 use24Hour = plinthUse24Hour,
                                 onDisconnect = { viewModel.disconnect() },
-                                onOpenMediaTab = onOpenMediaTab,
-                                modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = effectsSpec,
+                                    placementSpec = itemPlacementSpec,
+                                    fadeOutSpec = effectsSpec
+                                )
                             )
+                        }
+
+                        val activeMedia = plinthStatus.media?.takeIf { it.active }
+                        if (activeMedia != null) {
+                            item(key = "plinth_media_strip") {
+                                PlinthHeroMediaStrip(
+                                    media = activeMedia,
+                                    onClick = onOpenMediaTab,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = effectsSpec,
+                                        placementSpec = itemPlacementSpec,
+                                        fadeOutSpec = effectsSpec
+                                    )
+                                )
+                            }
                         }
                     }
 
@@ -298,9 +322,7 @@ private fun PlinthDiscoveryCard(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
@@ -389,10 +411,11 @@ private fun PlinthReachabilityBanner(
     error: String,
     isStale: Boolean,
     onRetry: () -> Unit,
-    onEditEndpoint: () -> Unit
+    onEditEndpoint: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -437,18 +460,14 @@ private fun PlinthBedsideHeroCard(
     plinthZone: ZoneId,
     use24Hour: Boolean,
     onDisconnect: () -> Unit,
-    onOpenMediaTab: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val serverNow = status.estimatedServerNowMillis(elapsedRealtimeMillis)
     val clockParts = formatEpochParts(serverNow, plinthZone, use24Hour, includeSeconds = false)
-    val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
-    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val badgeShape = MaterialShapes.Cookie7Sided.toShape()
 
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = spatialSpec),
+        modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -471,8 +490,8 @@ private fun PlinthBedsideHeroCard(
                         modifier = Modifier
                             .size(40.dp)
                             .background(
-                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
-                                shape = MaterialShapes.Cookie7Sided.toShape()
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = badgeShape
                             ),
                         contentAlignment = Alignment.Center
                     ) {
@@ -524,7 +543,8 @@ private fun PlinthBedsideHeroCard(
             val next = status.nextAlarm
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -559,66 +579,70 @@ private fun PlinthBedsideHeroCard(
                 }
             }
 
-            val activeMedia = status.media?.takeIf { it.active }
-            AnimatedVisibility(
-                visible = activeMedia != null,
-                enter = fadeIn(effectsSpec) + expandVertically(spatialSpec),
-                exit = fadeOut(effectsSpec) + shrinkVertically(spatialSpec)
-            ) {
-                if (activeMedia != null) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenMediaTab),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.45f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            AnimatedContent(
-                                targetState = activeMedia.isPlaying,
-                                transitionSpec = { fadeIn(effectsSpec) togetherWith fadeOut(effectsSpec) },
-                                label = "heroMediaIcon"
-                            ) { playing ->
-                                Icon(
-                                    imageVector = if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.Pause,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeMedia.title.ifBlank { "Now playing" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (activeMedia.artist.isNotBlank()) {
-                                    Text(
-                                        text = activeMedia.artist,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "Media",
-                                style = MaterialTheme.typography.labelLargeEmphasized,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-            }
-
             Text(
                 text = "Defaults: ${status.defaultSnoozeMinutes}m snooze · Ramp ${if (status.defaultVolumeRamp) "on" else "off"}",
                 style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PlinthHeroMediaStrip(
+    media: PlinthStatusMedia,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val effectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            AnimatedContent(
+                targetState = media.isPlaying,
+                transitionSpec = { fadeIn(effectsSpec) togetherWith fadeOut(effectsSpec) },
+                label = "heroMediaIcon"
+            ) { playing ->
+                Icon(
+                    imageVector = if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.Pause,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = media.title.ifBlank { "Now playing" },
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (media.artist.isNotBlank()) {
+                    Text(
+                        text = media.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Text(
+                text = "Media",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                color = MaterialTheme.colorScheme.primary
             )
         }
     }
@@ -636,7 +660,7 @@ private fun PlinthAlarmCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val containerColor by animateColorAsState(
+    val containerColor = animateColorAsState(
         targetValue = if (alarm.enabled) {
             MaterialTheme.colorScheme.surfaceContainerHigh
         } else {
@@ -645,110 +669,114 @@ private fun PlinthAlarmCard(
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "plinthAlarmBg"
     )
-    val textColor by animateColorAsState(
-        targetValue = if (alarm.enabled) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "plinthAlarmFg"
+    val contentAlpha = animateFloatAsState(
+        targetValue = if (alarm.enabled) 1f else 0.65f,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "plinthAlarmAlpha"
     )
 
     val timeParts = formatHourMinuteParts(alarm.hour, alarm.minute, use24Hour)
     val serverNow = status?.estimatedServerNowMillis(elapsedRealtimeMillis) ?: System.currentTimeMillis()
+    val cardShape = MaterialTheme.shapes.extraLarge
 
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec())
-            .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = containerColor
+            .graphicsLayer {
+                shape = cardShape
+                clip = true
+            }
+            .drawBehind { drawRect(containerColor.value) }
+            .clickable(onClick = onClick)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = timeParts.digits,
-                            style = MaterialTheme.typography.displaySmallEmphasized.tabular(),
-                            color = textColor
-                        )
-                        if (timeParts.amPm != null) {
-                            Spacer(modifier = Modifier.width(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer { alpha = contentAlpha.value }
+                    ) {
+                        Row(verticalAlignment = Alignment.Bottom) {
                             Text(
-                                text = timeParts.amPm,
-                                style = MaterialTheme.typography.titleMediumEmphasized,
-                                color = textColor,
-                                modifier = Modifier.padding(bottom = 6.dp)
+                                text = timeParts.digits,
+                                style = MaterialTheme.typography.displaySmallEmphasized.tabular()
+                            )
+                            if (timeParts.amPm != null) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = timeParts.amPm,
+                                    style = MaterialTheme.typography.titleMediumEmphasized,
+                                    modifier = Modifier.padding(bottom = 6.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = alarm.displayLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "· ${alarm.daysSummary}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+                    Switch(
+                        checked = alarm.enabled,
+                        onCheckedChange = onToggle
+                    )
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Text(
-                            text = alarm.displayLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = textColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "· ${alarm.daysSummary}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Delete Plinth alarm"
                         )
                     }
                 }
 
-                Switch(
-                    checked = alarm.enabled,
-                    onCheckedChange = onToggle
-                )
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(48.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = contentAlpha.value },
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Delete Plinth alarm"
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = alarm.ringtoneDescription,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (alarm.nextTriggerMillis != null) {
                     Text(
-                        text = "· ${NextAlarmCalculator.formatCountdown(alarm.nextTriggerMillis, serverNow)}",
-                        style = MaterialTheme.typography.labelSmall.tabular(),
-                        color = MaterialTheme.colorScheme.primary
+                        text = alarm.ringtoneDescription,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (alarm.nextTriggerMillis != null) {
+                        Text(
+                            text = "· ${NextAlarmCalculator.formatCountdown(alarm.nextTriggerMillis, serverNow)}",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }
