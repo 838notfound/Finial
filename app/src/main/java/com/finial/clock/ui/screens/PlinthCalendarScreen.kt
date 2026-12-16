@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,7 +31,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -64,6 +65,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -122,10 +125,7 @@ fun PlinthCalendarScreen(
 
     LaunchedEffect(uiState.endpoint?.key) {
         if (uiState.endpoint != null) {
-            viewModel.refreshCalendarStatus()
-            if (uiState.deviceSettings == null) {
-                viewModel.refreshDeviceSettings()
-            }
+            viewModel.refreshCalendarScreen()
         }
     }
 
@@ -208,10 +208,7 @@ fun PlinthCalendarScreen(
                 actions = {
                     if (endpoint != null) {
                         IconButton(
-                            onClick = {
-                                viewModel.refreshCalendarStatus()
-                                viewModel.refreshDeviceSettings()
-                            },
+                            onClick = { viewModel.refreshCalendarScreen() },
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
@@ -263,10 +260,7 @@ fun PlinthCalendarScreen(
 
         PullToRefreshBox(
             isRefreshing = uiState.isSyncing || uiState.isCalendarBusy,
-            onRefresh = {
-                viewModel.refreshCalendarStatus()
-                viewModel.refreshDeviceSettings()
-            },
+            onRefresh = { viewModel.refreshCalendarScreen() },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -672,10 +666,10 @@ fun PlinthCalendarScreen(
                             )
                         }
 
-                        items(
+                        itemsIndexed(
                             items = calendarStatus.calendars,
-                            key = { cal -> "cal_${cal.id}" }
-                        ) { cal ->
+                            key = { index, cal -> "cal_${index}_${cal.id}" }
+                        ) { _, cal ->
                             CalendarVisibilityRow(
                                 calendar = cal,
                                 enabled = !uiState.isCalendarBusy,
@@ -704,29 +698,42 @@ fun PlinthCalendarScreen(
                                     text = "Lookahead window",
                                     style = MaterialTheme.typography.titleSmall
                                 )
-                                ButtonGroup(
-                                    overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
+                                val lookaheadOptions = listOf(
+                                    "7" to "7 days",
+                                    "14" to "14 days",
+                                    "30" to "30 days",
+                                    "60" to "60 days",
+                                    "month_end" to "Month end"
+                                )
+                                FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    listOf(
-                                        "7" to "7d",
-                                        "14" to "14d",
-                                        "30" to "30d",
-                                        "60" to "60d",
-                                        "month_end" to "Month end"
-                                    ).forEach { (value, label) ->
-                                        toggleableItem(
+                                    lookaheadOptions.forEach { (value, label) ->
+                                        ToggleButton(
                                             checked = calendarSettings.lookahead == value,
-                                            label = label,
                                             onCheckedChange = {
                                                 viewModel.patchDeviceSettings(
                                                     PlinthPatchSettingsRequest(
                                                         calendar = PlinthPatchCalendarSettings(lookahead = value)
                                                     )
                                                 )
-                                            }
-                                        )
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                            colors = ToggleButtonDefaults.colors(
+                                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -17,7 +17,7 @@ Finial connects to a Plinth clock over the local Wi-Fi network using the HTTP/1.
 
 ## Tech Stack & SDK Targets
 
-- **Version**: `v1.1.0` (`versionCode = 3`)
+- **Version**: `v1.1.1` (`versionCode = 4`)
 - **Android SDK**: `minSdk = 28` (Android 9), `targetSdk = 36` (Android 16), `compileSdk = 37`
 - **Build Toolchain**: Gradle `9.3.1` (Kotlin DSL), Android Gradle Plugin `9.1.0`, Kotlin `2.2.10`, KSP `2.3.6`, Java 17 bytecode target
 - **Libraries**:
@@ -103,7 +103,7 @@ If signing credentials are omitted, `:app:assembleRelease` generates `app/build/
 $ANDROID_HOME/build-tools/36.0.0/apksigner sign \
   --ks /path/to/your-keystore.jks \
   --ks-key-alias YOUR_KEY_ALIAS \
-  --out app/build/outputs/apk/release/Finial-v1.1.0-release.apk \
+  --out app/build/outputs/apk/release/Finial-v1.1.1-release.apk \
   app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 

@@ -18,6 +18,8 @@ import com.finial.clock.data.plinth.PlinthResult
 import com.finial.clock.data.prefs.FinialPreferencesDataStore
 import com.finial.clock.data.repository.PlinthRepository
 import com.finial.clock.domain.PlinthEndpoint
+import com.finial.clock.domain.PlinthMediaCommand
+import com.finial.clock.domain.PlinthMediaCommandsResponse
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @Immutable
 data class MediaBridgeStatus(
@@ -76,7 +80,10 @@ class MediaBridgeController(
     private var lastSyncedTrack: TrackIdentity? = null
     private var lastSyncedPlayback: PlaybackSnapshot? = null
     private var plinthHasSyncedSession = false
+    private val syncStateMutex = Mutex()
 
+    private val commandCursor = MediaCommandCursor()
+    private var activeLoopEndpointKey: String? = null
     private var commandLoopJob: Job? = null
     private var networkCallbackRegistered = false
     private var started = false
@@ -104,12 +111,24 @@ class MediaBridgeController(
         }
 
     private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: Network) {
+            commandCursor.markNeedsResync()
+        }
+
         override fun onAvailable(network: Network) {
+            commandCursor.markNeedsResync()
             scope.launch {
                 val settings = preferences.getSettings()
                 if (settings.autoConnectOnBootAndWifi) {
                     repository.refreshAll(allowNsdFallback = true)
+                    syncStateMutex.withLock {
+                        plinthHasSyncedSession = false
+                    }
                     syncCurrentControllerToPlinth()
+                }
+                val endpoint = repository.ensureEndpointReady()
+                if (endpoint != null && preferences.getSettings().mediaBridgeEnabled) {
+                    startCommandLongPoll(endpoint, forceRestart = true)
                 }
             }
         }
@@ -125,6 +144,7 @@ class MediaBridgeController(
 
     fun onBootOrPackageReplaced() {
         start()
+        commandCursor.markReset()
         scope.launch {
             val settings = preferences.getSettings()
             if (settings.autoConnectOnBootAndWifi) {
@@ -167,7 +187,9 @@ class MediaBridgeController(
                     isMirroringEnabled = settings.mediaBridgeEnabled
                 )
                 if (endpoint != null && settings.mediaBridgeEnabled) {
-                    startCommandLongPoll(endpoint)
+                    if (activeLoopEndpointKey != endpoint.key || commandLoopJob?.isActive != true) {
+                        startCommandLongPoll(endpoint, forceRestart = true)
+                    }
                     syncCurrentControllerToPlinth()
                 } else {
                     stopCommandLongPoll()
@@ -281,9 +303,9 @@ class MediaBridgeController(
         controllerCallback = null
     }
 
-    private suspend fun syncCurrentControllerToPlinth() {
+    private suspend fun syncCurrentControllerToPlinth() = syncStateMutex.withLock {
         val settings = preferences.getSettings()
-        val controller = activeController ?: return
+        val controller = activeController ?: return@withLock
         val metadata = controller.metadata
         val pbState = controller.playbackState
 
@@ -300,8 +322,8 @@ class MediaBridgeController(
             activeLocalIsPlaying = isPlaying
         )
 
-        if (!settings.mediaBridgeEnabled) return
-        if (repository.ensureEndpointReady() == null) return
+        if (!settings.mediaBridgeEnabled) return@withLock
+        if (repository.ensureEndpointReady() == null) return@withLock
 
         if (stateName == "stopped" || title.isBlank()) {
             if (plinthHasSyncedSession) {
@@ -310,7 +332,7 @@ class MediaBridgeController(
                 lastSyncedPlayback = null
                 repository.deleteMedia()
             }
-            return
+            return@withLock
         }
 
         val durationMillis = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
@@ -415,38 +437,69 @@ class MediaBridgeController(
         return abs(exactPos - predictedPos) > SEEK_DRIFT_THRESHOLD_MS
     }
 
-    private fun startCommandLongPoll(initialEndpoint: PlinthEndpoint) {
+    @Synchronized
+    private fun startCommandLongPoll(
+        initialEndpoint: PlinthEndpoint,
+        forceRestart: Boolean = false
+    ) {
+        if (!forceRestart && activeLoopEndpointKey == initialEndpoint.key && commandLoopJob?.isActive == true) {
+            return
+        }
         commandLoopJob?.cancel()
+        activeLoopEndpointKey = initialEndpoint.key
+        commandCursor.markReset()
         commandLoopJob = scope.launch {
             _bridgeStatus.value = _bridgeStatus.value.copy(isCommandLoopRunning = true)
             var currentEndpoint = initialEndpoint
             var backoffMs = 1_000L
 
-            // Initial non-blocking query grabs latestSeq to ignore stale commands from earlier sessions (§9.3)
-            var afterSeq = 0L
-            when (val initRes = repository.pollMediaCommands(afterSeq = 0L, waitMs = 0L)) {
-                is PlinthResult.Success -> afterSeq = initRes.data.latestSeq
-                is PlinthResult.AuthRequired -> {
-                    _bridgeStatus.value = _bridgeStatus.value.copy(
-                        isCommandLoopRunning = false,
-                        lastSyncError = "PIN required on Plinth"
-                    )
-                    return@launch
-                }
-                else -> Unit
-            }
-
             while (isActive) {
-                when (val res = repository.pollMediaCommands(afterSeq = afterSeq, waitMs = 25_000L)) {
+                val cursorSeq = commandCursor.syncedSeq
+                if (commandCursor.needsResync || cursorSeq == null) {
+                    // Always resync cursor via non-blocking waitMs=0 before dispatching commands (§9.3)
+                    when (val syncRes = repository.pollMediaCommands(afterSeq = 0L, waitMs = 0L)) {
+                        is PlinthResult.Success -> {
+                            commandCursor.onCursorSynced(syncRes.data.latestSeq)
+                            backoffMs = 1_000L
+                            _bridgeStatus.value = _bridgeStatus.value.copy(lastSyncError = null)
+                        }
+
+                        is PlinthResult.AuthRequired -> {
+                            _bridgeStatus.value = _bridgeStatus.value.copy(
+                                isCommandLoopRunning = false,
+                                lastSyncError = "PIN required on Plinth"
+                            )
+                            break
+                        }
+
+                        is PlinthResult.ApiError -> {
+                            _bridgeStatus.value = _bridgeStatus.value.copy(lastSyncError = syncRes.message)
+                            delay(backoffMs)
+                            backoffMs = nextBackoff(backoffMs)
+                        }
+
+                        is PlinthResult.NetworkError -> {
+                            _bridgeStatus.value = _bridgeStatus.value.copy(lastSyncError = syncRes.message)
+                            val resolved = repository.reResolveEndpointAfterFailure(currentEndpoint)
+                            if (resolved != null) {
+                                currentEndpoint = resolved
+                            }
+                            delay(backoffMs)
+                            backoffMs = nextBackoff(backoffMs)
+                        }
+                    }
+                    continue
+                }
+
+                when (val res = repository.pollMediaCommands(afterSeq = cursorSeq, waitMs = 25_000L)) {
                     is PlinthResult.Success -> {
                         backoffMs = 1_000L
                         _bridgeStatus.value = _bridgeStatus.value.copy(lastSyncError = null)
-                        val response = res.data
-                        if (response.latestSeq > afterSeq) {
-                            afterSeq = response.latestSeq
-                        }
-                        for (cmd in response.commands) {
-                            dispatchRemoteCommand(cmd.action, cmd.positionMillis)
+                        val commands = commandCursor.onPollResponse(res.data)
+                        if (isActive) {
+                            for (cmd in commands) {
+                                dispatchRemoteCommand(cmd.action, cmd.positionMillis)
+                            }
                         }
                     }
 
@@ -459,12 +512,14 @@ class MediaBridgeController(
                     }
 
                     is PlinthResult.ApiError -> {
+                        commandCursor.markNeedsResync()
                         _bridgeStatus.value = _bridgeStatus.value.copy(lastSyncError = res.message)
                         delay(backoffMs)
                         backoffMs = nextBackoff(backoffMs)
                     }
 
                     is PlinthResult.NetworkError -> {
+                        commandCursor.markNeedsResync()
                         _bridgeStatus.value = _bridgeStatus.value.copy(lastSyncError = res.message)
                         val resolved = repository.reResolveEndpointAfterFailure(currentEndpoint)
                         if (resolved != null) {
@@ -479,9 +534,12 @@ class MediaBridgeController(
         }
     }
 
+    @Synchronized
     private fun stopCommandLongPoll() {
         commandLoopJob?.cancel()
         commandLoopJob = null
+        activeLoopEndpointKey = null
+        commandCursor.markReset()
         _bridgeStatus.value = _bridgeStatus.value.copy(isCommandLoopRunning = false)
     }
 
@@ -568,5 +626,53 @@ class MediaBridgeController(
 
     companion object {
         private const val SEEK_DRIFT_THRESHOLD_MS = 1_500L
+    }
+}
+
+/**
+ * Tracks the Plinth remote command sequence cursor (`afterSeq`) cleanly across reconnects,
+ * initial network outages, and Plinth server restarts so stale `play` / `toggle` commands queued
+ * while offline or before connection can never replay unprompted.
+ */
+internal class MediaCommandCursor {
+    @Volatile
+    var syncedSeq: Long? = null
+        private set
+
+    @Volatile
+    var needsResync: Boolean = true
+        private set
+
+    fun markNeedsResync() {
+        needsResync = true
+    }
+
+    fun markReset() {
+        syncedSeq = null
+        needsResync = true
+    }
+
+    fun onCursorSynced(latestSeq: Long) {
+        syncedSeq = latestSeq.coerceAtLeast(0L)
+        needsResync = false
+    }
+
+    fun onPollResponse(response: PlinthMediaCommandsResponse): List<PlinthMediaCommand> {
+        val cursor = syncedSeq
+        val latest = response.latestSeq.coerceAtLeast(0L)
+        if (cursor == null || needsResync) {
+            syncedSeq = latest
+            needsResync = false
+            return emptyList()
+        }
+        if (latest < cursor) {
+            syncedSeq = latest
+            return emptyList()
+        }
+        val liveCommands = response.commands.filter { it.seq > cursor }
+        if (latest > cursor) {
+            syncedSeq = latest
+        }
+        return liveCommands
     }
 }

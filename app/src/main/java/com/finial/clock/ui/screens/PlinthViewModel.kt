@@ -715,6 +715,18 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Plinth Google Calendar Sync & OAuth (§8C) ---
 
+    fun refreshCalendarScreen() {
+        viewModelScope.launch {
+            executeSync {
+                val calRes = plinthRepo.refreshCalendarStatus()
+                if (uiState.value.deviceSettings == null) {
+                    plinthRepo.refreshDeviceSettings()
+                }
+                calRes
+            }
+        }
+    }
+
     fun refreshCalendarStatus() {
         viewModelScope.launch {
             executeSync { plinthRepo.refreshCalendarStatus() }
