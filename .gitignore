@@ -34,3 +34,6 @@ captures/
 *.jks
 *.p12
 *.pfx
+
+# Local APK output shortcut
+finial-apks
