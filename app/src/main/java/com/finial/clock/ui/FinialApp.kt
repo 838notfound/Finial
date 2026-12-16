@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,11 +39,13 @@ import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -56,9 +60,12 @@ import androidx.navigation.compose.rememberNavController
 import com.finial.clock.ui.components.AlarmEditorSheet
 import com.finial.clock.ui.components.PlinthConnectionSheet
 import com.finial.clock.ui.components.PlinthPinDialog
+import com.finial.clock.ui.screens.AlarmSoundsScreen
 import com.finial.clock.ui.screens.DevicesScreen
 import com.finial.clock.ui.screens.MediaScreen
+import com.finial.clock.ui.screens.PlinthCalendarScreen
 import com.finial.clock.ui.screens.PlinthScreen
+import com.finial.clock.ui.screens.PlinthSettingsScreen
 import com.finial.clock.ui.screens.PlinthViewModel
 import com.finial.clock.ui.screens.SettingsScreen
 
@@ -73,6 +80,18 @@ enum class FinialDestination(
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
 }
 
+object FinialRoutes {
+    const val ALARM_SOUNDS = "alarm_sounds"
+    const val PLINTH_SETTINGS = "plinth_settings"
+    const val PLINTH_CALENDAR = "plinth_calendar"
+
+    val detailRoutes: Set<String> = setOf(
+        ALARM_SOUNDS,
+        PLINTH_SETTINGS,
+        PLINTH_CALENDAR
+    )
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun FinialApp(
@@ -84,6 +103,8 @@ fun FinialApp(
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
+    val currentRoute = currentDestination?.route
+    val isDetailRoute = currentRoute in FinialRoutes.detailRoutes
     val useRail = widthSizeClass != WindowWidthSizeClass.Compact
     val plinthUiState by plinthViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -94,7 +115,13 @@ fun FinialApp(
         plinthViewModel.onForegroundStopped()
     }
 
-    fun navigateTo(route: String) {
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != FinialRoutes.ALARM_SOUNDS) {
+            plinthViewModel.resumeEditorIfSuspended()
+        }
+    }
+
+    fun navigateToTopLevel(route: String) {
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -104,7 +131,9 @@ fun FinialApp(
         }
     }
 
-    val plinthUse24Hour = plinthUiState.status?.use24Hour ?: DateFormat.is24HourFormat(context)
+    val plinthUse24Hour = plinthUiState.deviceSettings?.clock?.use24Hour
+        ?: plinthUiState.status?.use24Hour
+        ?: DateFormat.is24HourFormat(context)
     val isConnected = plinthUiState.endpoint != null
     val activeDestination = FinialDestination.entries.firstOrNull { dest ->
         currentDestination?.hierarchy?.any { it.route == dest.route } == true
@@ -144,6 +173,7 @@ fun FinialApp(
     val navFadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val navFadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     val navScaleSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val navSlideSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val fabScaleSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     val fabFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
@@ -152,13 +182,13 @@ fun FinialApp(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom),
         bottomBar = {
-            if (!useRail) {
+            if (!useRail && !isDetailRoute) {
                 ShortNavigationBar {
                     FinialDestination.entries.forEach { dest ->
                         val selected = currentDestination?.hierarchy?.any { it.route == dest.route } == true
                         ShortNavigationBarItem(
                             selected = selected,
-                            onClick = { navigateTo(dest.route) },
+                            onClick = { navigateToTopLevel(dest.route) },
                             icon = { Icon(dest.icon, contentDescription = null) },
                             label = {
                                 Text(
@@ -174,7 +204,7 @@ fun FinialApp(
             }
         },
         floatingActionButton = {
-            if (!useRail) {
+            if (!useRail && !isDetailRoute) {
                 FloatingActionButton(onClick = onFabClick) {
                     AnimatedContent(
                         targetState = fabIcon to fabDescription,
@@ -193,7 +223,7 @@ fun FinialApp(
         val bottomContentPadding = scaffoldPadding.calculateBottomPadding()
 
         Row(modifier = Modifier.fillMaxSize()) {
-            if (useRail) {
+            if (useRail && !isDetailRoute) {
                 NavigationRail(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     windowInsets = WindowInsets.safeDrawing.only(
@@ -221,7 +251,7 @@ fun FinialApp(
                         val selected = currentDestination?.hierarchy?.any { it.route == dest.route } == true
                         NavigationRailItem(
                             selected = selected,
-                            onClick = { navigateTo(dest.route) },
+                            onClick = { navigateToTopLevel(dest.route) },
                             icon = { Icon(dest.icon, contentDescription = null) },
                             label = { Text(dest.label) }
                         )
@@ -236,16 +266,32 @@ fun FinialApp(
                     .weight(1f)
                     .fillMaxSize(),
                 enterTransition = {
-                    fadeIn(navFadeInSpec) + scaleIn(navScaleSpec, initialScale = 0.94f)
+                    if (targetState.destination.route in FinialRoutes.detailRoutes) {
+                        slideInHorizontally(navSlideSpec) { it / 6 } + fadeIn(navFadeInSpec)
+                    } else {
+                        fadeIn(navFadeInSpec) + scaleIn(navScaleSpec, initialScale = 0.94f)
+                    }
                 },
                 exitTransition = {
-                    fadeOut(navFadeOutSpec)
+                    if (targetState.destination.route in FinialRoutes.detailRoutes) {
+                        slideOutHorizontally(navSlideSpec) { -it / 8 } + fadeOut(navFadeOutSpec)
+                    } else {
+                        fadeOut(navFadeOutSpec)
+                    }
                 },
                 popEnterTransition = {
-                    fadeIn(navFadeInSpec) + scaleIn(navScaleSpec, initialScale = 0.94f)
+                    if (initialState.destination.route in FinialRoutes.detailRoutes) {
+                        slideInHorizontally(navSlideSpec) { -it / 8 } + fadeIn(navFadeInSpec)
+                    } else {
+                        fadeIn(navFadeInSpec) + scaleIn(navScaleSpec, initialScale = 0.94f)
+                    }
                 },
                 popExitTransition = {
-                    fadeOut(navFadeOutSpec)
+                    if (initialState.destination.route in FinialRoutes.detailRoutes) {
+                        slideOutHorizontally(navSlideSpec) { it / 6 } + fadeOut(navFadeOutSpec)
+                    } else {
+                        fadeOut(navFadeOutSpec)
+                    }
                 }
             ) {
                 composable(FinialDestination.ALARMS.route) {
@@ -254,7 +300,7 @@ fun FinialApp(
                         viewModel = plinthViewModel,
                         contentBottomPadding = bottomContentPadding,
                         showFabClearance = !useRail,
-                        onOpenMediaTab = { navigateTo(FinialDestination.MEDIA.route) }
+                        onOpenMediaTab = { navigateToTopLevel(FinialDestination.MEDIA.route) }
                     )
                 }
                 composable(FinialDestination.MEDIA.route) {
@@ -276,7 +322,41 @@ fun FinialApp(
                 composable(FinialDestination.SETTINGS.route) {
                     SettingsScreen(
                         contentBottomPadding = bottomContentPadding,
-                        showFabClearance = !useRail
+                        showFabClearance = !useRail,
+                        plinthUiState = plinthUiState,
+                        onOpenPlinthSettings = { navController.navigate(FinialRoutes.PLINTH_SETTINGS) },
+                        onOpenCalendarSync = { navController.navigate(FinialRoutes.PLINTH_CALENDAR) },
+                        onOpenAlarmSounds = { navController.navigate(FinialRoutes.ALARM_SOUNDS) }
+                    )
+                }
+                composable(FinialRoutes.ALARM_SOUNDS) {
+                    AlarmSoundsScreen(
+                        uiState = plinthUiState,
+                        viewModel = plinthViewModel,
+                        isPickerMode = plinthUiState.isEditorSuspendedForSoundPicker,
+                        onSoundPicked = { option ->
+                            plinthViewModel.selectSoundAndResumeEditor(option)
+                            navController.popBackStack()
+                        },
+                        onNavigateBack = {
+                            plinthViewModel.resumeEditorIfSuspended()
+                            navController.popBackStack()
+                        }
+                    )
+                }
+                composable(FinialRoutes.PLINTH_SETTINGS) {
+                    PlinthSettingsScreen(
+                        uiState = plinthUiState,
+                        viewModel = plinthViewModel,
+                        onOpenAlarmSounds = { navController.navigate(FinialRoutes.ALARM_SOUNDS) },
+                        onNavigateBack = { navController.popBackStack() }
+                    )
+                }
+                composable(FinialRoutes.PLINTH_CALENDAR) {
+                    PlinthCalendarScreen(
+                        uiState = plinthUiState,
+                        viewModel = plinthViewModel,
+                        onNavigateBack = { navController.popBackStack() }
                     )
                 }
             }
@@ -284,11 +364,19 @@ fun FinialApp(
     }
 
     val editorData = plinthUiState.editorData
-    if (editorData != null) {
+    if (editorData != null && !plinthUiState.isEditorSuspendedForSoundPicker) {
         AlarmEditorSheet(
             initial = editorData,
             use24Hour = plinthUse24Hour,
             onDismissRequest = { plinthViewModel.dismissEditor() },
+            onOpenSoundPicker = if (isConnected) {
+                { draft ->
+                    plinthViewModel.suspendEditorForSoundPicker(draft)
+                    navController.navigate(FinialRoutes.ALARM_SOUNDS)
+                }
+            } else {
+                null
+            },
             onSave = { result -> plinthViewModel.saveFromEditor(result) },
             onDelete = plinthUiState.editingPlinthAlarmId?.let { id -> { plinthViewModel.deleteAlarm(id) } }
         )

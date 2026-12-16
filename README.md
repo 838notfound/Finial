@@ -7,14 +7,17 @@ Finial connects to a Plinth clock over the local Wi-Fi network using the HTTP/1.
 ## Features
 
 - **LAN Discovery & Manual Pairing**: Discovers `_plinth-alarm._tcp.` services via Android `NsdManager`, caches the active endpoint locally in Room, supports optional `X-Plinth-Pin` authentication, and allows manual `host:port` entry when multicast mDNS is blocked.
-- **Plinth Alarm Management**: Creates, edits, enables/disables, and deletes alarms stored on the paired Plinth clock, with live synchronized clock/countdown readouts (`deviceTimeMillis` anchored to monotonic `elapsedRealtime`) and quick access to Plinth's Web UI.
+- **Plinth Alarm Management**: Creates, edits, enables/disables, and deletes alarms stored on the paired Plinth clock, with live synchronized clock/countdown readouts (`deviceTimeMillis` anchored to monotonic `elapsedRealtime`), per-alarm ringtone selection, and quick access to Plinth's Web UI.
+- **Alarm Sounds & Audio Uploads**: Dedicated Alarm Sounds screen listing Plinth defaults, custom uploaded sounds, internal storage audio files, and system alarm tones (`GET /api/v1/sounds`), with top-pinned audio file upload (`POST /api/v1/sounds`, up to 15 MB) and upload deletion (`DELETE /api/v1/sounds`).
+- **Plinth Device Settings**: Remote configuration of Plinth clock display (`use24Hour`, `showSeconds`, `accentColor`, `burnInShift`, `deskBrightness`), ambient night mode schedule (`startMinutes`/`endMinutes`, weekday mask, wake duration/brightness, non-root behavior), alarm defaults, LAN web server port/PIN, root sysfs backlight probe/test (`/api/v1/settings/root/*`), and storage status.
+- **Google Calendar Sync & Remote OAuth**: Import OAuth `credentials.json` or Client ID/Secret (`POST /api/v1/calendar/oauth`), run loopback PKCE Google sign-in from Android (`auth/start`, `auth/complete`, `auth/disconnect`), toggle per-calendar visibility (`PUT /api/v1/calendar/visible`), trigger immediate syncs, and adjust lookahead/interval rules.
 - **Media Control & Phone Bridge**: Displays active Plinth playback metadata and artwork (`<= 384 KB` JPEG), supports interactive seek and transport commands (`play`, `pause`, `previous`, `next`, `seek`, clear), mirrors active phone `MediaSession` state to Plinth, and listens for Plinth remote commands via blocking long-poll (`GET /api/v1/media/commands`).
 - **Auto-Connect & Background Reliability**: Reconnects on device boot (`BOOT_COMPLETED`), package updates (`MY_PACKAGE_REPLACED`), Notification Listener binding, and Wi-Fi `NetworkCallback` events, with guided shortcuts for Notification Access, Unrestricted Battery, and OEM Autostart settings.
-- **Material 3 Expressive UI**: Built in Jetpack Compose with `MaterialExpressiveTheme` (`MotionScheme.expressive()`), dynamic Material You colors on Android 12+ (`expressiveLightColorScheme()` / dark tonal fallbacks), native `ShortNavigationBar` and adaptive `NavigationRail`, `ButtonGroup`, `SplitButtonLayout`, `LinearWavyProgressIndicator`, `LoadingIndicator`, and edge-to-edge system bar handling.
+- **Material 3 Expressive UI**: Built in Jetpack Compose with `MaterialExpressiveTheme` (`MotionScheme.expressive()`), dynamic Material You colors on Android 12+ (`expressiveLightColorScheme()` / dark tonal fallbacks), native `ShortNavigationBar` and adaptive `NavigationRail`, Fade-Through top-level transitions, Horizontal Shared Axis detail transitions, `ButtonGroup`, `SplitButtonLayout`, `LinearWavyProgressIndicator`, `LoadingIndicator`, and edge-to-edge system bar handling.
 
 ## Tech Stack & SDK Targets
 
-- **Version**: `v1.0.1` (`versionCode = 2`)
+- **Version**: `v1.1.0` (`versionCode = 3`)
 - **Android SDK**: `minSdk = 28` (Android 9), `targetSdk = 36` (Android 16), `compileSdk = 37`
 - **Build Toolchain**: Gradle `9.3.1` (Kotlin DSL), Android Gradle Plugin `9.1.0`, Kotlin `2.2.10`, KSP `2.3.6`, Java 17 bytecode target
 - **Libraries**:
@@ -53,7 +56,7 @@ app/src/main/java/com/finial/clock/
 └── ui/
     ├── FinialApp.kt             # Adaptive ShortNavigationBar / NavigationRail + NavHost
     ├── components/              # Alarm editor sheet, connection dialogs, weekday & permission UI
-    ├── screens/                 # Alarms, Media, Devices, Settings screens and ViewModels
+    ├── screens/                 # Alarms, Sounds, Media, Devices, Settings, Plinth Settings & Calendar
     └── theme/                   # Material 3 Expressive color, shape, type, and theme wrapper
 ```
 
@@ -100,10 +103,10 @@ If signing credentials are omitted, `:app:assembleRelease` generates `app/build/
 $ANDROID_HOME/build-tools/36.0.0/apksigner sign \
   --ks /path/to/your-keystore.jks \
   --ks-key-alias YOUR_KEY_ALIAS \
-  --out app/build/outputs/apk/release/Finial-v1.0.1-release.apk \
+  --out app/build/outputs/apk/release/Finial-v1.1.0-release.apk \
   app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
 ## Protocol Specification
 
-See [PLINTH_CLIENT_GUIDELINES.md](PLINTH_CLIENT_GUIDELINES.md) for the complete LAN API contract (`/api/v1/status`, `/api/v1/alarms`, `/api/v1/media`, `/api/v1/media/commands`, authentication headers, and elapsed-time sync rules).
+See [PLINTH_CLIENT_GUIDELINES.md](PLINTH_CLIENT_GUIDELINES.md) for the complete LAN API contract (`/api/v1/status`, `/api/v1/alarms`, `/api/v1/media`, `/api/v1/media/commands`, `/api/v1/settings`, `/api/v1/sounds`, `/api/v1/calendar/*`, authentication headers, and elapsed-time sync rules).

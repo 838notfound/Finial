@@ -1,0 +1,1433 @@
+package com.finial.clock.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonGroup
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.finial.clock.data.plinth.PlinthPatchAlarmDefaultsSettings
+import com.finial.clock.data.plinth.PlinthPatchAmbientSettings
+import com.finial.clock.data.plinth.PlinthPatchClockSettings
+import com.finial.clock.data.plinth.PlinthPatchRootSettings
+import com.finial.clock.data.plinth.PlinthPatchSettingsRequest
+import com.finial.clock.data.plinth.PlinthPatchWebServerSettings
+import com.finial.clock.domain.DaysMask
+import com.finial.clock.ui.components.WeekdaySelector
+import com.finial.clock.ui.components.formatHourMinuteParts
+import com.finial.clock.ui.theme.tabular
+import kotlin.math.roundToInt
+
+private enum class AmbientTimeTarget {
+    START,
+    END
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun PlinthSettingsScreen(
+    uiState: PlinthUiState,
+    viewModel: PlinthViewModel,
+    onOpenAlarmSounds: () -> Unit,
+    onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val itemPlacementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val fadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+
+    var ambientPickerTarget by remember { mutableStateOf<AmbientTimeTarget?>(null) }
+    var showPortDialog by remember { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
+    var showSysfsDialog by remember { mutableStateOf(false) }
+    var showDisableServerConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.endpoint?.key) {
+        if (uiState.endpoint != null) {
+            viewModel.refreshDeviceSettings()
+        }
+    }
+
+    LaunchedEffect(uiState.feedbackMessage) {
+        val msg = uiState.feedbackMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearFeedbackMessage()
+        }
+    }
+
+    val endpoint = uiState.endpoint
+    val deviceSettings = uiState.deviceSettings
+    val status = uiState.status
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = "Plinth device settings",
+                            style = MaterialTheme.typography.headlineMediumEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val subtitle = buildList {
+                            endpoint?.serviceName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            status?.appVersion?.takeIf { it.isNotBlank() }?.let { add("v$it") }
+                            status?.timezone?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        }.joinToString(" · ")
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onNavigateBack,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                },
+                actions = {
+                    if (endpoint != null) {
+                        IconButton(
+                            onClick = { viewModel.refreshDeviceSettings() },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh device settings"
+                            )
+                        }
+                    }
+                },
+                scrollBehavior = scrollBehavior
+            )
+        },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.navigationBarsPadding()
+            )
+        }
+    ) { innerPadding ->
+        if (endpoint == null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(32.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Router,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "No Plinth desk clock connected",
+                    style = MaterialTheme.typography.titleMediumEmphasized
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Pair a Plinth clock from the Devices tab to manage its clock, ambient mode, alarms, and hardware settings.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            return@Scaffold
+        }
+
+        PullToRefreshBox(
+            isRefreshing = uiState.isSyncing,
+            onRefresh = { viewModel.refreshDeviceSettings() },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 32.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (uiState.isSyncing) {
+                    item(key = "settings_loading") {
+                        LinearWavyProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(
+                                    fadeInSpec = fadeSpec,
+                                    placementSpec = itemPlacementSpec,
+                                    fadeOutSpec = fadeSpec
+                                )
+                        )
+                    }
+                }
+
+                if (deviceSettings == null) {
+                    item(key = "settings_empty_loading") {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(placementSpec = itemPlacementSpec),
+                            shape = MaterialTheme.shapes.extraLarge,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                LoadingIndicator()
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Loading Plinth settings",
+                                        style = MaterialTheme.typography.titleMediumEmphasized
+                                    )
+                                    Text(
+                                        text = "Fetching /api/v1/settings from ${endpoint.host}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    return@LazyColumn
+                }
+
+                val clock = deviceSettings.clock
+                val ambient = deviceSettings.ambient
+                val alarms = deviceSettings.alarms
+                val webServer = deviceSettings.webServer
+                val root = deviceSettings.root
+                val storage = deviceSettings.storage
+
+                item(key = "plinth_clock_display") {
+                    PlinthSectionCard(
+                        title = "Clock & display",
+                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                    ) {
+                        SettingsToggleRow(
+                            title = "24-hour clock",
+                            subtitle = "Format desk clock and alarm times in 24-hour time",
+                            checked = clock.use24Hour,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        clock = PlinthPatchClockSettings(use24Hour = checked)
+                                    )
+                                )
+                            }
+                        )
+                        SettingsToggleRow(
+                            title = "Show seconds",
+                            subtitle = "Display live seconds on Plinth's main clock face",
+                            checked = clock.showSeconds,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        clock = PlinthPatchClockSettings(showSeconds = checked)
+                                    )
+                                )
+                            }
+                        )
+                        SettingsToggleRow(
+                            title = "Burn-in pixel shift",
+                            subtitle = "Slowly shift OLED elements on the desk display",
+                            checked = clock.burnInShift,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        clock = PlinthPatchClockSettings(burnInShift = checked)
+                                    )
+                                )
+                            }
+                        )
+
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Accent color",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            ButtonGroup(
+                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "teal" to "Teal",
+                                    "amber" to "Amber",
+                                    "blue_grey" to "Blue grey",
+                                    "red" to "Red"
+                                ).forEach { (key, label) ->
+                                    toggleableItem(
+                                        checked = clock.accentColor == key,
+                                        label = label,
+                                        onCheckedChange = {
+                                            viewModel.patchDeviceSettings(
+                                                PlinthPatchSettingsRequest(
+                                                    clock = PlinthPatchClockSettings(accentColor = key)
+                                                )
+                                            )
+                                        },
+                                        weight = 1f
+                                    )
+                                }
+                            }
+                        }
+
+                        SteppedPercentSlider(
+                            label = "Desk brightness",
+                            currentValue = clock.deskBrightness,
+                            minValue = 1,
+                            maxValue = 100,
+                            unitSuffix = "%",
+                            onCommitValue = { target ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        clock = PlinthPatchClockSettings(deskBrightness = target)
+                                    )
+                                )
+                            }
+                        )
+                    }
+                }
+
+                item(key = "plinth_ambient_mode") {
+                    PlinthSectionCard(
+                        title = "Ambient night mode",
+                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                    ) {
+                        SettingsToggleRow(
+                            title = "Enable ambient schedule",
+                            subtitle = "Dim or black out the desk display overnight on selected days",
+                            checked = ambient.enabled,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        ambient = PlinthPatchAmbientSettings(enabled = checked)
+                                    )
+                                )
+                            }
+                        )
+
+                        val startParts = formatHourMinuteParts(
+                            hour = ambient.startMinutes / 60,
+                            minute = ambient.startMinutes % 60,
+                            use24Hour = clock.use24Hour
+                        )
+                        val endParts = formatHourMinuteParts(
+                            hour = ambient.endMinutes / 60,
+                            minute = ambient.endMinutes % 60,
+                            use24Hour = clock.use24Hour
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { ambientPickerTarget = AmbientTimeTarget.START },
+                                shape = MaterialTheme.shapes.large,
+                                color = MaterialTheme.colorScheme.surfaceContainer
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Starts",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = listOfNotNull(startParts.digits, startParts.amPm).joinToString(" "),
+                                        style = MaterialTheme.typography.titleMediumEmphasized.tabular()
+                                    )
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { ambientPickerTarget = AmbientTimeTarget.END },
+                                shape = MaterialTheme.shapes.large,
+                                color = MaterialTheme.colorScheme.surfaceContainer
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Ends",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = listOfNotNull(endParts.digits, endParts.amPm).joinToString(" "),
+                                        style = MaterialTheme.typography.titleMediumEmphasized.tabular()
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Active nights",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = DaysMask.formatSummary(ambient.daysMask),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            WeekdaySelector(
+                                daysMask = ambient.daysMask,
+                                onDaysMaskChange = { mask ->
+                                    viewModel.patchDeviceSettings(
+                                        PlinthPatchSettingsRequest(
+                                            ambient = PlinthPatchAmbientSettings(
+                                                daysMask = mask,
+                                                days = DaysMask.toDaysList(mask)
+                                            )
+                                        )
+                                    )
+                                }
+                            )
+                        }
+
+                        SteppedPercentSlider(
+                            label = "Tap-to-wake duration",
+                            currentValue = ambient.wakeSeconds,
+                            minValue = 3,
+                            maxValue = 30,
+                            unitSuffix = "s",
+                            onCommitValue = { target ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        ambient = PlinthPatchAmbientSettings(wakeSeconds = target)
+                                    )
+                                )
+                            }
+                        )
+
+                        SteppedPercentSlider(
+                            label = "Wake brightness",
+                            currentValue = ambient.wakeBrightness,
+                            minValue = 1,
+                            maxValue = 50,
+                            unitSuffix = "%",
+                            onCommitValue = { target ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        ambient = PlinthPatchAmbientSettings(wakeBrightness = target)
+                                    )
+                                )
+                            }
+                        )
+
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Non-root screen behavior",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            ButtonGroup(
+                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "black_screen" to "Black screen",
+                                    "display_sleep" to "Display sleep"
+                                ).forEach { (key, label) ->
+                                    toggleableItem(
+                                        checked = ambient.nonRootBehavior == key,
+                                        label = label,
+                                        onCheckedChange = {
+                                            viewModel.patchDeviceSettings(
+                                                PlinthPatchSettingsRequest(
+                                                    ambient = PlinthPatchAmbientSettings(nonRootBehavior = key)
+                                                )
+                                            )
+                                        },
+                                        weight = 1f
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "plinth_alarm_defaults") {
+                    PlinthSectionCard(
+                        title = "Alarm defaults & sounds",
+                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Default snooze duration",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = "${alarms.defaultSnoozeMinutes} min",
+                                    style = MaterialTheme.typography.labelLargeEmphasized.tabular(),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            ButtonGroup(
+                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(5, 9, 10, 15, 20, 30).forEach { mins ->
+                                    toggleableItem(
+                                        checked = alarms.defaultSnoozeMinutes == mins,
+                                        label = "${mins}m",
+                                        onCheckedChange = {
+                                            viewModel.patchDeviceSettings(
+                                                PlinthPatchSettingsRequest(
+                                                    alarms = PlinthPatchAlarmDefaultsSettings(
+                                                        defaultSnoozeMinutes = mins
+                                                    )
+                                                )
+                                            )
+                                        },
+                                        weight = 1f
+                                    )
+                                }
+                            }
+                        }
+
+                        SettingsToggleRow(
+                            title = "Default gradual volume ramp",
+                            subtitle = "Fade new Plinth alarms in gently by default",
+                            checked = alarms.defaultVolumeRamp,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        alarms = PlinthPatchAlarmDefaultsSettings(defaultVolumeRamp = checked)
+                                    )
+                                )
+                            }
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenAlarmSounds)
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Alarm sounds & custom uploads",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                val soundSummary = uiState.sounds?.let { s ->
+                                    "${s.uploadedFiles.size} uploaded · ${s.systemTones.size} system tones"
+                                } ?: "Browse tones and upload custom audio to Plinth"
+                                Text(
+                                    text = soundSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                item(key = "plinth_web_server") {
+                    PlinthSectionCard(
+                        title = "Remote LAN server & security",
+                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                    ) {
+                        SettingsToggleRow(
+                            title = "Enable LAN web API server",
+                            subtitle = if (webServer.enabled) {
+                                "Listening on port ${webServer.activePort}"
+                            } else {
+                                "Disabled on Plinth"
+                            },
+                            checked = webServer.enabled,
+                            onCheckedChange = { checked ->
+                                if (checked) {
+                                    viewModel.patchDeviceSettings(
+                                        PlinthPatchSettingsRequest(
+                                            webServer = PlinthPatchWebServerSettings(enabled = true)
+                                        )
+                                    )
+                                } else {
+                                    showDisableServerConfirm = true
+                                }
+                            }
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showPortDialog = true }
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Preferred HTTP port",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (webServer.preferredPort == 0) {
+                                        "0 (ephemeral OS-assigned port; active ${webServer.activePort})"
+                                    } else {
+                                        "${webServer.preferredPort} (active ${webServer.activePort})"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { showPortDialog = true }) {
+                                Text("Change")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showPinDialog = true }
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "Web API PIN",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = if (webServer.pinSet) {
+                                            "Protected with a Plinth PIN"
+                                        } else {
+                                            "No PIN set (open on local Wi-Fi)"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            TextButton(onClick = { showPinDialog = true }) {
+                                Text(if (webServer.pinSet) "Update" else "Set PIN")
+                            }
+                        }
+                    }
+                }
+
+                item(key = "plinth_root_backlight") {
+                    PlinthSectionCard(
+                        title = "Root hardware backlight",
+                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                    ) {
+                        SettingsToggleRow(
+                            title = "Use root sysfs dimming",
+                            subtitle = "Control physical panel backlight directly via su during ambient mode",
+                            checked = root.enabled,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        root = PlinthPatchRootSettings(enabled = checked)
+                                    )
+                                )
+                            }
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSysfsDialog = true }
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeveloperMode,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "Sysfs backlight path override",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = root.sysfsPathOverride.ifBlank {
+                                            "Auto-detect (${root.detectedSysfsPath ?: "none detected"})"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            TextButton(onClick = { showSysfsDialog = true }) {
+                                Text("Edit")
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { viewModel.probeRootBacklight() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Probe root")
+                            }
+                            FilledTonalButton(
+                                onClick = { viewModel.testRootBacklight() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Test backlight")
+                            }
+                        }
+
+                        val probe = uiState.rootProbeResult
+                        val testResult = uiState.rootTestResult
+                        if (probe != null || testResult != null) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                shape = MaterialTheme.shapes.large,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (probe != null) {
+                                        Text(
+                                            text = if (probe.rootAvailable) {
+                                                "Probe: su available · brightness ${probe.currentBrightness ?: "-"} / ${probe.maxBrightness}"
+                                            } else {
+                                                "Probe: su root unavailable"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall.tabular()
+                                        )
+                                        if (!probe.detectedSysfsPath.isNullOrBlank()) {
+                                            Text(
+                                                text = "Detected: ${probe.detectedSysfsPath}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (testResult != null) {
+                                        Text(
+                                            text = if (testResult.success) {
+                                                "Backlight test passed: ${testResult.detail}"
+                                            } else {
+                                                "Backlight test failed: ${testResult.detail}"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (testResult.success) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.error
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "plinth_storage") {
+                    PlinthSectionCard(
+                        title = "Storage & custom sounds folder",
+                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (storage.allFilesGranted) {
+                                    Icons.Rounded.Folder
+                                } else {
+                                    Icons.Rounded.WarningAmber
+                                },
+                                contentDescription = null,
+                                tint = if (storage.allFilesGranted) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (storage.allFilesGranted) {
+                                        "All-files storage permission granted"
+                                    } else {
+                                        "All-files permission not granted on Plinth"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = storage.soundsFolder.ifBlank {
+                                        "Manage storage permission directly on the Plinth device to scan local audio files"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val currentSettings = deviceSettings
+    if (ambientPickerTarget != null && currentSettings != null) {
+        val target = ambientPickerTarget!!
+        val initialMinutes = if (target == AmbientTimeTarget.START) {
+            currentSettings.ambient.startMinutes
+        } else {
+            currentSettings.ambient.endMinutes
+        }
+        AmbientTimePickerDialog(
+            title = if (target == AmbientTimeTarget.START) "Ambient start time" else "Ambient end time",
+            initialHour = (initialMinutes / 60).coerceIn(0, 23),
+            initialMinute = (initialMinutes % 60).coerceIn(0, 59),
+            use24Hour = currentSettings.clock.use24Hour,
+            onDismiss = { ambientPickerTarget = null },
+            onConfirm = { hour, minute ->
+                val totalMinutes = hour * 60 + minute
+                val ambientPatch = if (target == AmbientTimeTarget.START) {
+                    PlinthPatchAmbientSettings(startMinutes = totalMinutes)
+                } else {
+                    PlinthPatchAmbientSettings(endMinutes = totalMinutes)
+                }
+                ambientPickerTarget = null
+                viewModel.patchDeviceSettings(
+                    PlinthPatchSettingsRequest(ambient = ambientPatch)
+                )
+            }
+        )
+    }
+
+    if (showPortDialog && currentSettings != null) {
+        PreferredPortDialog(
+            currentPort = currentSettings.webServer.preferredPort,
+            onDismiss = { showPortDialog = false },
+            onConfirm = { newPort ->
+                showPortDialog = false
+                viewModel.patchDeviceSettings(
+                    request = PlinthPatchSettingsRequest(
+                        webServer = PlinthPatchWebServerSettings(preferredPort = newPort)
+                    ),
+                    successMessage = "Updated preferred port to $newPort"
+                )
+            }
+        )
+    }
+
+    if (showPinDialog && currentSettings != null) {
+        WebServerPinDialog(
+            pinCurrentlySet = currentSettings.webServer.pinSet,
+            onDismiss = { showPinDialog = false },
+            onUpdatePin = { pin ->
+                showPinDialog = false
+                viewModel.updateWebServerPin(pin)
+            }
+        )
+    }
+
+    if (showSysfsDialog && currentSettings != null) {
+        SysfsOverrideDialog(
+            currentOverride = currentSettings.root.sysfsPathOverride,
+            detectedPath = currentSettings.root.detectedSysfsPath,
+            onDismiss = { showSysfsDialog = false },
+            onConfirm = { newPath ->
+                showSysfsDialog = false
+                viewModel.patchDeviceSettings(
+                    request = PlinthPatchSettingsRequest(
+                        root = PlinthPatchRootSettings(sysfsPathOverride = newPath.trim())
+                    ),
+                    successMessage = "Updated sysfs path override"
+                )
+            }
+        )
+    }
+
+    if (showDisableServerConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDisableServerConfirm = false },
+            icon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null) },
+            title = { Text("Disable Plinth LAN server?") },
+            text = {
+                Text(
+                    "Turning off Plinth's HTTP server will disconnect Finial after the settings request finishes. You will need to re-enable remote control directly on your Plinth desk clock."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDisableServerConfirm = false
+                        viewModel.patchDeviceSettings(
+                            request = PlinthPatchSettingsRequest(
+                                webServer = PlinthPatchWebServerSettings(enabled = false)
+                            ),
+                            successMessage = "Plinth LAN server disabled"
+                        )
+                    }
+                ) {
+                    Text("Disable")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisableServerConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PlinthSectionCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            Column(modifier = Modifier.fillMaxWidth(), content = content)
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SteppedPercentSlider(
+    label: String,
+    currentValue: Int,
+    minValue: Int,
+    maxValue: Int,
+    unitSuffix: String,
+    onCommitValue: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val span = (maxValue - minValue).coerceAtLeast(1)
+    val serverFraction = ((currentValue - minValue).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+    var isDragging by remember { mutableStateOf(false) }
+    val sliderState = remember(minValue, maxValue) {
+        SliderState(value = serverFraction)
+    }
+
+    LaunchedEffect(serverFraction, isDragging) {
+        if (!isDragging) {
+            sliderState.value = serverFraction
+        }
+    }
+
+    val displayedInt = ((sliderState.value * span.toFloat()).roundToInt() + minValue)
+        .coerceIn(minValue, maxValue)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (unitSuffix == "%") Icons.Rounded.BrightnessMedium else Icons.Rounded.NightsStay,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(text = label, style = MaterialTheme.typography.titleSmall)
+            }
+            Text(
+                text = "$displayedInt$unitSuffix",
+                style = MaterialTheme.typography.titleSmallEmphasized.tabular(),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        Slider(
+            state = sliderState,
+            onValueChange = { fraction ->
+                isDragging = true
+                sliderState.value = fraction
+            },
+            onValueChangeFinished = {
+                val target = ((sliderState.value * span.toFloat()).roundToInt() + minValue)
+                    .coerceIn(minValue, maxValue)
+                isDragging = false
+                if (target != currentValue) {
+                    onCommitValue(target)
+                }
+            },
+            interactionSource = interaction,
+            thumb = {
+                SliderDefaults.Thumb(
+                    interactionSource = interaction,
+                    modifier = Modifier.height(28.dp)
+                )
+            },
+            track = { state ->
+                LinearWavyProgressIndicator(
+                    progress = { state.coercedValueAsFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    amplitude = { 0f }
+                )
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AmbientTimePickerDialog(
+    title: String,
+    initialHour: Int,
+    initialMinute: Int,
+    use24Hour: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit
+) {
+    var showDial by remember { mutableStateOf(true) }
+    val state = rememberTimePickerState(
+        initialHour = initialHour,
+        initialMinute = initialMinute,
+        is24Hour = use24Hour
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = title, style = MaterialTheme.typography.titleLargeEmphasized)
+                IconButton(
+                    onClick = { showDial = !showDial },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = if (showDial) Icons.Rounded.Keyboard else Icons.Rounded.AccessTime,
+                        contentDescription = if (showDial) "Switch to keyboard input" else "Switch to clock dial"
+                    )
+                }
+            }
+        },
+        text = {
+            if (showDial) {
+                TimePicker(state = state)
+            } else {
+                TimeInput(state = state)
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(state.hour, state.minute) }) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun PreferredPortDialog(
+    currentPort: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var text by remember(currentPort) { mutableStateOf(currentPort.toString()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Preferred HTTP port") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Set 8420 (default), any port between 1024 and 65535, or 0 for an ephemeral port. Finial will track NSD if Plinth moves ports.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { input ->
+                        text = input.filter { it.isDigit() }.take(5)
+                        error = null
+                    },
+                    label = { Text("Port") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = error != null,
+                    supportingText = error?.let { msg -> { Text(msg) } },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(onClick = {
+                    text = "8420"
+                    error = null
+                }) {
+                    Text("Reset to default (8420)")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsed = text.toIntOrNull()
+                    if (parsed == null || (parsed != 0 && parsed !in 1024..65535)) {
+                        error = "Enter 0 or 1024..65535"
+                    } else {
+                        onConfirm(parsed)
+                    }
+                }
+            ) {
+                Text("Apply")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun WebServerPinDialog(
+    pinCurrentlySet: Boolean,
+    onDismiss: () -> Unit,
+    onUpdatePin: (String) -> Unit
+) {
+    var pin by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (pinCurrentlySet) "Update Plinth PIN" else "Set Plinth PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Clients must pass this PIN in X-Plinth-Pin when set. Finial automatically caches the updated PIN so your session continues smoothly.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { pin = it },
+                    label = { Text("New PIN") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (pinCurrentlySet) {
+                    TextButton(onClick = { onUpdatePin("") }) {
+                        Text("Clear PIN")
+                    }
+                }
+                Button(
+                    onClick = { onUpdatePin(pin) },
+                    enabled = pin.trim().isNotEmpty()
+                ) {
+                    Text("Save")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun SysfsOverrideDialog(
+    currentOverride: String,
+    detectedPath: String?,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var path by remember(currentOverride) { mutableStateOf(currentOverride) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sysfs backlight path") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Leave blank to auto-detect. Detected: ${detectedPath ?: "none"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = path,
+                    onValueChange = { path = it },
+                    label = { Text("Sysfs brightness file path") },
+                    placeholder = { Text("/sys/class/backlight/.../brightness") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (path.isNotBlank()) {
+                    TextButton(onClick = { onConfirm("") }) {
+                        Text("Clear")
+                    }
+                }
+                Button(onClick = { onConfirm(path) }) {
+                    Text("Save")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}

@@ -2,17 +2,33 @@ package com.finial.clock.data.plinth
 
 import com.finial.clock.domain.DaysMask
 import com.finial.clock.domain.PlinthAlarm
+import com.finial.clock.domain.PlinthCalendarAuthCompleteResponse
+import com.finial.clock.domain.PlinthCalendarAuthStart
+import com.finial.clock.domain.PlinthCalendarStatus
+import com.finial.clock.domain.PlinthCalendarSyncResponse
+import com.finial.clock.domain.PlinthDeviceSettings
 import com.finial.clock.domain.PlinthEndpoint
 import com.finial.clock.domain.PlinthMediaCommandsResponse
 import com.finial.clock.domain.PlinthMediaState
+import com.finial.clock.domain.PlinthRootProbeResult
+import com.finial.clock.domain.PlinthRootTestResult
+import com.finial.clock.domain.PlinthSoundOption
+import com.finial.clock.domain.PlinthSoundsResponse
 import com.finial.clock.domain.PlinthStatus
 import java.io.IOException
+import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -22,9 +38,10 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
- * HTTP/1.1 REST client implementing the Plinth LAN Alarm & Media Control API specification.
- * Enforces HTTP/1.1 (`Connection: close`), UTF-8 JSON, 512 KB request body cap (384 KB raw
- * artwork limit), `X-Plinth-Pin` authentication, and dedicated 35s long-poll read timeout.
+ * HTTP/1.1 REST client implementing the Plinth LAN Alarm, Media, Settings, Sounds, and Calendar API specification.
+ * Enforces HTTP/1.1 (`Connection: close`), UTF-8 JSON, `512 KB` JSON cap (`384 KB` raw artwork),
+ * `15 MB` audio upload cap (`16 MB` body), `X-Plinth-Pin` authentication, and dedicated timeouts
+ * for long-polling (`35s`), remote OAuth/root tests (`15s`–`35s`), and audio uploads (`60s`).
  */
 class PlinthApiClient(
     private val elapsedRealtimeProvider: () -> Long = { android.os.SystemClock.elapsedRealtime() },
@@ -48,9 +65,22 @@ class PlinthApiClient(
         .retryOnConnectionFailure(false)
         .build()
 
+    private val managementClient: OkHttpClient = client.newBuilder()
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .build()
+
     private val longPollClient: OkHttpClient = client.newBuilder()
         .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .build()
+
+    private val uploadClient: OkHttpClient = client.newBuilder()
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    // --- Status & Alarms API (§6) ---
 
     suspend fun getStatus(
         endpoint: PlinthEndpoint,
@@ -63,8 +93,8 @@ class PlinthApiClient(
         bodyJson = null,
         pin = pin
     ) { raw ->
-        val dto = json.decodeFromString<PlinthStatusDto>(raw)
-        dto.toDomain(syncedAtElapsedRealtimeMillis = elapsedRealtimeProvider())
+        json.decodeFromString<PlinthStatusDto>(raw)
+            .toDomain(syncedAtElapsedRealtimeMillis = elapsedRealtimeProvider())
     }
 
     suspend fun getAlarms(
@@ -78,8 +108,7 @@ class PlinthApiClient(
         bodyJson = null,
         pin = pin
     ) { raw ->
-        val dto = json.decodeFromString<PlinthAlarmsResponseDto>(raw)
-        dto.alarms.map { it.toDomain() }
+        json.decodeFromString<PlinthAlarmsResponseDto>(raw).alarms.map { it.toDomain() }
     }
 
     suspend fun getAlarm(
@@ -112,13 +141,19 @@ class PlinthApiClient(
             minute = request.minute,
             days = request.days,
             daysMask = request.daysMask,
-            snoozeMinutes = request.snoozeMinutes
+            snoozeMinutes = request.snoozeMinutes,
+            ringtoneUri = if (request.includeRingtoneUri) request.ringtoneUri else null
         )?.let { return it }
 
         val sanitized = request.copy(
             label = request.label?.trim()?.take(MAX_LABEL_LENGTH)
         )
-        val payload = json.encodeToString(sanitized)
+        val payload = encodeWithExplicitNull(
+            baseObj = json.encodeToJsonElement(sanitized).jsonObject,
+            includeField = request.includeRingtoneUri,
+            fieldName = "ringtoneUri",
+            fieldValue = request.ringtoneUri
+        )
         return executeJson(
             httpClient = client,
             endpoint = endpoint,
@@ -146,13 +181,19 @@ class PlinthApiClient(
             minute = request.minute,
             days = request.days,
             daysMask = request.daysMask,
-            snoozeMinutes = request.snoozeMinutes
+            snoozeMinutes = request.snoozeMinutes,
+            ringtoneUri = if (request.includeRingtoneUri) request.ringtoneUri else null
         )?.let { return it }
 
         val sanitized = request.copy(
             label = request.label?.trim()?.take(MAX_LABEL_LENGTH)
         )
-        val payload = json.encodeToString(sanitized)
+        val payload = encodeWithExplicitNull(
+            baseObj = json.encodeToJsonElement(sanitized).jsonObject,
+            includeField = request.includeRingtoneUri,
+            fieldName = "ringtoneUri",
+            fieldValue = request.ringtoneUri
+        )
         return executeJson(
             httpClient = client,
             endpoint = endpoint,
@@ -331,7 +372,7 @@ class PlinthApiClient(
         action: String,
         positionMillis: Long? = null
     ): PlinthResult<PlinthMediaState?> {
-        val normalizedAction = action.trim().lowercase()
+        val normalizedAction = action.trim().lowercase(Locale.US)
         if (normalizedAction !in VALID_MEDIA_ACTIONS) {
             return PlinthResult.ApiError(400, "validation_error", "Unsupported media action '$action'")
         }
@@ -358,12 +399,330 @@ class PlinthApiClient(
         }
     }
 
+    // --- Device Settings API (§8A) ---
+
+    suspend fun getSettings(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthDeviceSettings> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/settings",
+        method = "GET",
+        bodyJson = null,
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthDeviceSettingsDto>(raw).toDomain()
+    }
+
+    suspend fun patchSettings(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        request: PlinthPatchSettingsRequest,
+        usePut: Boolean = false
+    ): PlinthResult<PlinthDeviceSettings> {
+        validateSettingsPatch(request)?.let { return it }
+
+        val payloadObj = json.encodeToJsonElement(request).jsonObject
+        val finalJson = if (request.webServer?.includePin == true) {
+            val existingWeb = payloadObj["webServer"]?.jsonObject ?: JsonObject(emptyMap())
+            val patchedWeb = JsonObject(
+                existingWeb + ("pin" to JsonPrimitive(request.webServer.pin.orEmpty()))
+            )
+            JsonObject(payloadObj + ("webServer" to patchedWeb)).toString()
+        } else {
+            payloadObj.toString()
+        }
+
+        val http = if (request.root?.enabled == true) managementClient else client
+        return executeJson(
+            httpClient = http,
+            endpoint = endpoint,
+            path = "/api/v1/settings",
+            method = if (usePut) "PUT" else "PATCH",
+            bodyJson = finalJson,
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthDeviceSettingsDto>(raw).toDomain()
+        }
+    }
+
+    suspend fun probeRoot(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthRootProbeResult> = executeJson(
+        httpClient = managementClient,
+        endpoint = endpoint,
+        path = "/api/v1/settings/root/probe",
+        method = "POST",
+        bodyJson = "{}",
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthRootProbeDto>(raw).toDomain()
+    }
+
+    suspend fun testRootBacklight(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthRootTestResult> = executeJson(
+        httpClient = managementClient,
+        endpoint = endpoint,
+        path = "/api/v1/settings/root/test",
+        method = "POST",
+        bodyJson = "{}",
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthRootTestDto>(raw).toDomain()
+    }
+
+    // --- Alarm Sounds & Storage Upload API (§8B) ---
+
+    suspend fun getSounds(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthSoundsResponse> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/sounds",
+        method = "GET",
+        bodyJson = null,
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthSoundsResponseDto>(raw).toDomain()
+    }
+
+    suspend fun uploadSound(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        filename: String,
+        audioBytes: ByteArray,
+        mimeType: String = "audio/mpeg"
+    ): PlinthResult<PlinthSoundOption> {
+        val cleanName = filename.trim()
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace(Regex("[\\r\\n\\t]"), "_")
+            .ifEmpty { "alarm.mp3" }
+            .take(120)
+        val ext = cleanName.substringAfterLast('.', "").lowercase(Locale.US)
+        if (ext !in VALID_SOUND_EXTENSIONS) {
+            return PlinthResult.ApiError(
+                httpCode = 400,
+                errorCode = "upload_error",
+                message = "Unsupported audio extension '.$ext'"
+            )
+        }
+        if (audioBytes.isEmpty()) {
+            return PlinthResult.ApiError(
+                httpCode = 400,
+                errorCode = "upload_error",
+                message = "Selected audio file is empty"
+            )
+        }
+        if (audioBytes.size > MAX_SOUND_UPLOAD_BYTES) {
+            return PlinthResult.ApiError(
+                httpCode = 413,
+                errorCode = "payload_too_large",
+                message = "Audio file exceeds 15 MB Plinth upload limit"
+            )
+        }
+
+        val encodedFilename = urlEncode(cleanName)
+        val safeHeaderName = cleanName.map { ch ->
+            if (ch.code in 0x20..0x7E) ch else '_'
+        }.joinToString("")
+        val mediaType = (mimeType.takeIf { it.startsWith("audio/", ignoreCase = true) }
+            ?: "application/octet-stream").toMediaType()
+
+        return executeRequest(
+            httpClient = uploadClient,
+            endpoint = endpoint,
+            path = "/api/v1/sounds?filename=$encodedFilename",
+            method = "POST",
+            requestBody = audioBytes.toRequestBody(mediaType),
+            pin = pin,
+            extraHeaders = mapOf("X-Filename" to safeHeaderName)
+        ) { raw ->
+            json.decodeFromString<PlinthSoundOptionDto>(raw).toDomain()
+        }
+    }
+
+    suspend fun deleteSound(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        uriOrFilename: String,
+        isUri: Boolean = true
+    ): PlinthResult<String> {
+        val trimmed = uriOrFilename.trim()
+        if (trimmed.isEmpty()) {
+            return PlinthResult.ApiError(400, "delete_error", "Target sound URI or filename required")
+        }
+        val paramName = if (isUri) "uri" else "filename"
+        val encoded = urlEncode(trimmed)
+        return executeJson(
+            httpClient = client,
+            endpoint = endpoint,
+            path = "/api/v1/sounds?$paramName=$encoded",
+            method = "DELETE",
+            bodyJson = null,
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthSoundDeleteResponseDto>(raw).deletedFilename
+        }
+    }
+
+    // --- Google Calendar Sync & Remote OAuth API (§8C) ---
+
+    suspend fun getCalendarStatus(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthCalendarStatus> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/calendar/status",
+        method = "GET",
+        bodyJson = null,
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthCalendarStatusDto>(raw).toDomain()
+    }
+
+    suspend fun saveCalendarOAuth(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        request: PlinthCalendarOAuthRequest
+    ): PlinthResult<PlinthCalendarStatus> {
+        val hasJson = !request.credentialsJson.isNullOrBlank()
+        val hasPair = !request.clientId.isNullOrBlank() && !request.clientSecret.isNullOrBlank()
+        if (!hasJson && !hasPair) {
+            return PlinthResult.ApiError(
+                httpCode = 400,
+                errorCode = "validation_error",
+                message = "Provide credentialsJson or both clientId and clientSecret"
+            )
+        }
+        val payload = json.encodeToString(request)
+        return executeJson(
+            httpClient = client,
+            endpoint = endpoint,
+            path = "/api/v1/calendar/oauth",
+            method = "POST",
+            bodyJson = payload,
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthCalendarStatusDto>(raw).toDomain()
+        }
+    }
+
+    suspend fun startCalendarAuth(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthCalendarAuthStart> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/calendar/auth/start",
+        method = "POST",
+        bodyJson = "{}",
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthCalendarAuthStartDto>(raw).toDomain()
+    }
+
+    suspend fun completeCalendarAuth(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        sessionId: String,
+        redirectInput: String,
+        autoSync: Boolean = true
+    ): PlinthResult<PlinthCalendarAuthCompleteResponse> {
+        if (sessionId.isBlank() || redirectInput.isBlank()) {
+            return PlinthResult.ApiError(
+                httpCode = 400,
+                errorCode = "validation_error",
+                message = "'sessionId' and 'redirectInput' are required"
+            )
+        }
+        val payload = json.encodeToString(
+            PlinthCalendarAuthCompleteRequest(
+                sessionId = sessionId.trim(),
+                redirectInput = redirectInput.trim(),
+                autoSync = autoSync
+            )
+        )
+        return executeJson(
+            httpClient = longPollClient,
+            endpoint = endpoint,
+            path = "/api/v1/calendar/auth/complete",
+            method = "POST",
+            bodyJson = payload,
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthCalendarAuthCompleteResponseDto>(raw).toDomain()
+        }
+    }
+
+    suspend fun disconnectCalendar(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthCalendarStatus> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/calendar/auth/disconnect",
+        method = "POST",
+        bodyJson = "{}",
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthCalendarStatusDto>(raw).toDomain()
+    }
+
+    suspend fun syncCalendarNow(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthCalendarSyncResponse> = executeJson(
+        httpClient = longPollClient,
+        endpoint = endpoint,
+        path = "/api/v1/calendar/sync",
+        method = "POST",
+        bodyJson = "{}",
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthCalendarSyncResponseDto>(raw).toDomain()
+    }
+
+    suspend fun updateVisibleCalendars(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        request: PlinthCalendarVisibleRequest
+    ): PlinthResult<PlinthCalendarStatus> {
+        if (request.visibleCalendarIds == null && request.hiddenCalendarIds == null) {
+            return PlinthResult.ApiError(
+                httpCode = 400,
+                errorCode = "validation_error",
+                message = "Provide visibleCalendarIds or hiddenCalendarIds"
+            )
+        }
+        val payload = json.encodeToString(request)
+        return executeJson(
+            httpClient = longPollClient,
+            endpoint = endpoint,
+            path = "/api/v1/calendar/visible",
+            method = "PUT",
+            bodyJson = payload,
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthCalendarStatusDto>(raw).toDomain()
+        }
+    }
+
+    // --- Validation & Request Execution Helpers ---
+
     private fun validateAlarmFields(
         hour: Int?,
         minute: Int?,
         days: List<String>?,
         daysMask: Int?,
-        snoozeMinutes: Int?
+        snoozeMinutes: Int?,
+        ringtoneUri: String?
     ): PlinthResult.ApiError? {
         if (hour != null && hour !in 0..23) {
             return PlinthResult.ApiError(400, "validation_error", "'hour' must be 0..23")
@@ -382,6 +741,17 @@ class PlinthApiClient(
                 DaysMask.fromDaysList(days)
             } catch (e: IllegalArgumentException) {
                 return PlinthResult.ApiError(400, "validation_error", e.message ?: "Invalid day code")
+            }
+        }
+        if (!ringtoneUri.isNullOrEmpty()) {
+            val raw = ringtoneUri.trim()
+            val allowed = raw.startsWith("content://") || raw.startsWith("file://") || raw.startsWith("/")
+            if (!allowed || raw.length > 1024) {
+                return PlinthResult.ApiError(
+                    400,
+                    "validation_error",
+                    "'ringtoneUri' must be null, empty (silent), content://, file://, or file path"
+                )
             }
         }
         return null
@@ -412,6 +782,67 @@ class PlinthApiClient(
         return null
     }
 
+    private fun validateSettingsPatch(req: PlinthPatchSettingsRequest): PlinthResult.ApiError? {
+        req.clock?.let { clock ->
+            if (clock.accentColor != null && clock.accentColor.lowercase(Locale.US) !in VALID_ACCENTS) {
+                return PlinthResult.ApiError(400, "validation_error", "'clock.accentColor' must be teal, amber, blue_grey, or red")
+            }
+            if (clock.deskBrightness != null && clock.deskBrightness !in 1..100) {
+                return PlinthResult.ApiError(400, "validation_error", "'clock.deskBrightness' must be 1..100")
+            }
+        }
+        req.calendar?.let { cal ->
+            if (cal.lookahead != null && cal.lookahead !in VALID_LOOKAHEADS) {
+                return PlinthResult.ApiError(400, "validation_error", "'calendar.lookahead' must be 7, 14, 30, 60, or month_end")
+            }
+            if (cal.syncIntervalMinutes != null && cal.syncIntervalMinutes !in VALID_SYNC_INTERVALS) {
+                return PlinthResult.ApiError(400, "validation_error", "'calendar.syncIntervalMinutes' must be 0, 30, 60, or 180")
+            }
+        }
+        req.ambient?.let { amb ->
+            if (amb.startMinutes != null && amb.startMinutes !in 0..1439) {
+                return PlinthResult.ApiError(400, "validation_error", "'ambient.startMinutes' must be 0..1439")
+            }
+            if (amb.endMinutes != null && amb.endMinutes !in 0..1439) {
+                return PlinthResult.ApiError(400, "validation_error", "'ambient.endMinutes' must be 0..1439")
+            }
+            if (amb.daysMask != null && amb.daysMask !in DaysMask.ONCE..DaysMask.EVERY_DAY) {
+                return PlinthResult.ApiError(400, "validation_error", "'ambient.daysMask' must be 0..127")
+            }
+            if (amb.wakeSeconds != null && amb.wakeSeconds !in 3..30) {
+                return PlinthResult.ApiError(400, "validation_error", "'ambient.wakeSeconds' must be 3..30")
+            }
+            if (amb.wakeBrightness != null && amb.wakeBrightness !in 1..50) {
+                return PlinthResult.ApiError(400, "validation_error", "'ambient.wakeBrightness' must be 1..50")
+            }
+            if (amb.nonRootBehavior != null && amb.nonRootBehavior !in VALID_NON_ROOT) {
+                return PlinthResult.ApiError(400, "validation_error", "'ambient.nonRootBehavior' must be black_screen or display_sleep")
+            }
+        }
+        req.alarms?.let { alarms ->
+            if (alarms.defaultSnoozeMinutes != null && alarms.defaultSnoozeMinutes !in VALID_SNOOZE_MINUTES) {
+                return PlinthResult.ApiError(400, "validation_error", "'alarms.defaultSnoozeMinutes' must be 5, 9, 10, 15, 20, or 30")
+            }
+        }
+        req.webServer?.let { web ->
+            if (web.preferredPort != null && web.preferredPort != 0 && web.preferredPort !in 1024..65535) {
+                return PlinthResult.ApiError(400, "validation_error", "'webServer.preferredPort' must be 0 or 1024..65535")
+            }
+        }
+        return null
+    }
+
+    private fun encodeWithExplicitNull(
+        baseObj: JsonObject,
+        includeField: Boolean,
+        fieldName: String,
+        fieldValue: String?
+    ): String {
+        if (!includeField) return baseObj.toString()
+        val element = fieldValue?.let(::JsonPrimitive) ?: JsonNull
+        return JsonObject(baseObj + (fieldName to element)).toString()
+    }
+
     private suspend fun <T> executeJson(
         httpClient: OkHttpClient,
         endpoint: PlinthEndpoint,
@@ -420,12 +851,11 @@ class PlinthApiClient(
         bodyJson: String?,
         pin: String?,
         parser: (String) -> T
-    ): PlinthResult<T> = withContext(Dispatchers.IO) {
-        val url = "${endpoint.baseUrl}$path"
+    ): PlinthResult<T> {
         val requestBody: RequestBody? = if (bodyJson != null) {
             val bytes = bodyJson.toByteArray(Charsets.UTF_8)
             if (bytes.size > MAX_BODY_BYTES) {
-                return@withContext PlinthResult.ApiError(
+                return PlinthResult.ApiError(
                     400,
                     "validation_error",
                     "Request payload exceeds 512 KB Plinth limit"
@@ -435,7 +865,29 @@ class PlinthApiClient(
         } else {
             null
         }
+        return executeRequest(
+            httpClient = httpClient,
+            endpoint = endpoint,
+            path = path,
+            method = method,
+            requestBody = requestBody,
+            pin = pin,
+            extraHeaders = emptyMap(),
+            parser = parser
+        )
+    }
 
+    private suspend fun <T> executeRequest(
+        httpClient: OkHttpClient,
+        endpoint: PlinthEndpoint,
+        path: String,
+        method: String,
+        requestBody: RequestBody?,
+        pin: String?,
+        extraHeaders: Map<String, String>,
+        parser: (String) -> T
+    ): PlinthResult<T> = withContext(Dispatchers.IO) {
+        val url = "${endpoint.baseUrl}$path"
         val requestBuilder = Request.Builder()
             .url(url)
             .header("Connection", "close")
@@ -445,6 +897,7 @@ class PlinthApiClient(
         if (!pin.isNullOrBlank()) {
             requestBuilder.header("X-Plinth-Pin", pin.trim())
         }
+        extraHeaders.forEach { (k, v) -> requestBuilder.header(k, v) }
 
         try {
             httpClient.newCall(requestBuilder.build()).execute().use { response ->
@@ -485,11 +938,23 @@ class PlinthApiClient(
         }
     }
 
+    private fun urlEncode(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
     companion object {
         private const val MAX_BODY_BYTES = 512 * 1024
         private const val MAX_ARTWORK_BYTES = 384 * 1024
+        private const val MAX_SOUND_UPLOAD_BYTES = 15 * 1024 * 1024
         private const val MAX_LABEL_LENGTH = 80
         private val VALID_MEDIA_ACTIONS = setOf("play", "pause", "toggle", "previous", "next", "seek")
+        private val VALID_ACCENTS = setOf("teal", "amber", "blue_grey", "red")
+        private val VALID_LOOKAHEADS = setOf("7", "14", "30", "60", "month_end")
+        private val VALID_SYNC_INTERVALS = setOf(0, 30, 60, 180)
+        private val VALID_NON_ROOT = setOf("black_screen", "display_sleep")
+        private val VALID_SNOOZE_MINUTES = setOf(5, 9, 10, 15, 20, 30)
+        private val VALID_SOUND_EXTENSIONS = setOf(
+            "mp3", "ogg", "wav", "m4a", "aac", "flac", "opus", "mid", "midi", "amr", "3gp"
+        )
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         /**

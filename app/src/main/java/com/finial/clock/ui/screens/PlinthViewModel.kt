@@ -7,13 +7,22 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.finial.clock.FinialApplication
 import com.finial.clock.data.plinth.PlinthCreateAlarmRequest
+import com.finial.clock.data.plinth.PlinthPatchSettingsRequest
+import com.finial.clock.data.plinth.PlinthPatchWebServerSettings
 import com.finial.clock.data.plinth.PlinthResult
 import com.finial.clock.data.plinth.PlinthUpdateAlarmRequest
 import com.finial.clock.domain.AppSettings
 import com.finial.clock.domain.DaysMask
 import com.finial.clock.domain.PlinthAlarm
+import com.finial.clock.domain.PlinthCalendarAuthStart
+import com.finial.clock.domain.PlinthCalendarStatus
+import com.finial.clock.domain.PlinthDeviceSettings
 import com.finial.clock.domain.PlinthEndpoint
 import com.finial.clock.domain.PlinthMediaState
+import com.finial.clock.domain.PlinthRootProbeResult
+import com.finial.clock.domain.PlinthRootTestResult
+import com.finial.clock.domain.PlinthSoundOption
+import com.finial.clock.domain.PlinthSoundsResponse
 import com.finial.clock.domain.PlinthStatus
 import com.finial.clock.media.BackgroundPermissionHealth
 import com.finial.clock.media.BackgroundPermissionHelper
@@ -38,6 +47,12 @@ data class PlinthUiState(
     val status: PlinthStatus? = null,
     val alarms: List<PlinthAlarm> = emptyList(),
     val media: PlinthMediaState? = null,
+    val deviceSettings: PlinthDeviceSettings? = null,
+    val calendarStatus: PlinthCalendarStatus? = null,
+    val sounds: PlinthSoundsResponse? = null,
+    val calendarAuthSession: PlinthCalendarAuthStart? = null,
+    val rootProbeResult: PlinthRootProbeResult? = null,
+    val rootTestResult: PlinthRootTestResult? = null,
     val bridgeStatus: MediaBridgeStatus = MediaBridgeStatus(),
     val backgroundPermissions: BackgroundPermissionHealth = BackgroundPermissionHealth(
         hasNotificationAccess = false,
@@ -48,16 +63,20 @@ data class PlinthUiState(
     val discoveredEndpoints: List<PlinthEndpoint> = emptyList(),
     val isDiscovering: Boolean = false,
     val isSyncing: Boolean = false,
+    val isUploadingSound: Boolean = false,
+    val isCalendarBusy: Boolean = false,
     val isOfflineStale: Boolean = false,
     val connectionError: String? = null,
     val manualEntryError: String? = null,
+    val feedbackMessage: String? = null,
     val showConnectionSheet: Boolean = false,
     val showPinDialog: Boolean = false,
     val pinError: String? = null,
     val elapsedRealtimeMillis: Long = SystemClock.elapsedRealtime(),
     val settings: AppSettings = AppSettings(),
     val editingPlinthAlarmId: Int? = null,
-    val editorData: AlarmEditorInitialData? = null
+    val editorData: AlarmEditorInitialData? = null,
+    val isEditorSuspendedForSoundPicker: Boolean = false
 )
 
 class PlinthViewModel(application: Application) : AndroidViewModel(application) {
@@ -69,9 +88,12 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
 
     private data class TransientState(
         val isSyncing: Boolean = false,
+        val isUploadingSound: Boolean = false,
+        val isCalendarBusy: Boolean = false,
         val isOfflineStale: Boolean = false,
         val connectionError: String? = null,
         val manualEntryError: String? = null,
+        val feedbackMessage: String? = null,
         val showConnectionSheet: Boolean = false,
         val showPinDialog: Boolean = false,
         val pinError: String? = null,
@@ -87,10 +109,28 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
         val settings: AppSettings
     )
 
+    private data class RemoteExtrasSnapshot(
+        val deviceSettings: PlinthDeviceSettings? = null,
+        val calendarStatus: PlinthCalendarStatus? = null,
+        val sounds: PlinthSoundsResponse? = null,
+        val authSession: PlinthCalendarAuthStart? = null,
+        val rootProbe: PlinthRootProbeResult? = null,
+        val rootTest: PlinthRootTestResult? = null
+    )
+
+    private data class EditorHolder(
+        val editId: Int? = null,
+        val data: AlarmEditorInitialData? = null,
+        val suspendedForSoundPicker: Boolean = false
+    )
+
     private val transientFlow = MutableStateFlow(TransientState())
     private val elapsedFlow = MutableStateFlow(SystemClock.elapsedRealtime())
-    private val editorFlow = MutableStateFlow<Pair<Int?, AlarmEditorInitialData?>>(null to null)
+    private val editorFlow = MutableStateFlow(EditorHolder())
     private val bgPermissionFlow = MutableStateFlow(BackgroundPermissionHelper.checkHealth(application))
+    private val authSessionFlow = MutableStateFlow<PlinthCalendarAuthStart?>(null)
+    private val rootProbeFlow = MutableStateFlow<PlinthRootProbeResult?>(null)
+    private val rootTestFlow = MutableStateFlow<PlinthRootTestResult?>(null)
 
     private var discoveryJob: Job? = null
     private var pollingJob: Job? = null
@@ -106,33 +146,59 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
         CoreSnapshot(endpoint, status, alarms, media, settings)
     }
 
+    private val remoteExtrasFlow = combine(
+        plinthRepo.deviceSettingsFlow,
+        plinthRepo.calendarStatusFlow,
+        plinthRepo.soundsFlow,
+        combine(authSessionFlow, rootProbeFlow, rootTestFlow) { a, p, t -> Triple(a, p, t) }
+    ) { devSettings, calStatus, sounds, (auth, probe, test) ->
+        RemoteExtrasSnapshot(
+            deviceSettings = devSettings,
+            calendarStatus = calStatus,
+            sounds = sounds,
+            authSession = auth,
+            rootProbe = probe,
+            rootTest = test
+        )
+    }
+
     val uiState: StateFlow<PlinthUiState> = combine(
         coreSnapshotFlow,
-        mediaBridge.bridgeStatus,
-        bgPermissionFlow,
+        remoteExtrasFlow,
+        combine(mediaBridge.bridgeStatus, bgPermissionFlow) { b, p -> b to p },
         transientFlow,
         combine(elapsedFlow, editorFlow) { e, ed -> e to ed }
-    ) { core, bridge, bgPerm, transient, (elapsed, editor) ->
+    ) { core, extras, (bridge, bgPerm), transient, (elapsed, editor) ->
         PlinthUiState(
             endpoint = core.endpoint,
             status = core.status,
             alarms = core.alarms,
             media = core.media,
+            deviceSettings = extras.deviceSettings,
+            calendarStatus = extras.calendarStatus,
+            sounds = extras.sounds,
+            calendarAuthSession = extras.authSession,
+            rootProbeResult = extras.rootProbe,
+            rootTestResult = extras.rootTest,
             bridgeStatus = bridge,
             backgroundPermissions = bgPerm,
             discoveredEndpoints = transient.discoveredEndpoints,
             isDiscovering = transient.isDiscovering,
             isSyncing = transient.isSyncing,
+            isUploadingSound = transient.isUploadingSound,
+            isCalendarBusy = transient.isCalendarBusy,
             isOfflineStale = if (core.endpoint == null) false else transient.isOfflineStale,
             connectionError = if (core.endpoint == null) null else transient.connectionError,
             manualEntryError = transient.manualEntryError,
+            feedbackMessage = transient.feedbackMessage,
             showConnectionSheet = transient.showConnectionSheet,
             showPinDialog = transient.showPinDialog,
             pinError = transient.pinError,
             elapsedRealtimeMillis = elapsed,
             settings = core.settings,
-            editingPlinthAlarmId = editor.first,
-            editorData = editor.second
+            editingPlinthAlarmId = editor.editId,
+            editorData = editor.data,
+            isEditorSuspendedForSoundPicker = editor.suspendedForSoundPicker
         )
     }.stateIn(
         scope = viewModelScope,
@@ -175,6 +241,10 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
         mediaBridge.refreshSessionAttachment()
     }
 
+    fun clearFeedbackMessage() {
+        transientFlow.value = transientFlow.value.copy(feedbackMessage = null)
+    }
+
     fun startDiscovery() {
         discoveryJob?.cancel()
         discoveryJob = viewModelScope.launch {
@@ -205,6 +275,9 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectDiscoveredEndpoint(endpoint: PlinthEndpoint) {
         viewModelScope.launch {
+            authSessionFlow.value = null
+            rootProbeFlow.value = null
+            rootTestFlow.value = null
             transientFlow.value = transientFlow.value.copy(
                 showConnectionSheet = false,
                 manualEntryError = null
@@ -221,6 +294,9 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
             )
             when (val res = plinthRepo.connectManual(rawHostPort)) {
                 is PlinthResult.Success -> {
+                    authSessionFlow.value = null
+                    rootProbeFlow.value = null
+                    rootTestFlow.value = null
                     transientFlow.value = transientFlow.value.copy(
                         isSyncing = false,
                         isOfflineStale = false,
@@ -257,6 +333,9 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
     fun disconnect() {
         viewModelScope.launch {
             plinthRepo.disconnect()
+            authSessionFlow.value = null
+            rootProbeFlow.value = null
+            rootTestFlow.value = null
             transientFlow.value = transientFlow.value.copy(
                 isOfflineStale = false,
                 connectionError = null,
@@ -365,6 +444,8 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    // --- Alarm Editor & Sound Picker Handoff (§6 & §8B) ---
+
     fun openNewPlinthAlarmEditor() {
         val status = uiState.value.status
         val zone = status?.timezone?.let { runCatching { ZoneId.of(it) }.getOrNull() }
@@ -373,42 +454,80 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
             ?: System.currentTimeMillis()
         val nextHour = Instant.ofEpochMilli(nowServer + 3_600_000L).atZone(zone)
 
-        editorFlow.value = null to AlarmEditorInitialData(
-            isEditing = false,
-            hour = nextHour.hour,
-            minute = 0,
-            enabled = true,
-            daysMask = DaysMask.ONCE,
-            label = "",
-            ringtoneUri = null,
-            vibrate = true,
-            snoozeMinutes = status?.defaultSnoozeMinutes ?: 9,
-            volumeRamp = status?.defaultVolumeRamp ?: true
+        editorFlow.value = EditorHolder(
+            editId = null,
+            data = AlarmEditorInitialData(
+                isEditing = false,
+                hour = nextHour.hour,
+                minute = 0,
+                enabled = true,
+                daysMask = DaysMask.ONCE,
+                label = "",
+                ringtoneUri = null,
+                ringtoneTitle = "Default alarm sound",
+                vibrate = true,
+                snoozeMinutes = status?.defaultSnoozeMinutes ?: 9,
+                volumeRamp = status?.defaultVolumeRamp ?: true
+            ),
+            suspendedForSoundPicker = false
         )
     }
 
     fun openEditPlinthAlarmEditor(alarm: PlinthAlarm) {
-        editorFlow.value = alarm.id to AlarmEditorInitialData(
-            isEditing = true,
-            hour = alarm.hour,
-            minute = alarm.minute,
-            enabled = alarm.enabled,
-            daysMask = alarm.daysMask,
-            label = alarm.label,
-            ringtoneUri = alarm.ringtoneUri,
-            vibrate = alarm.vibrate,
-            snoozeMinutes = alarm.snoozeMinutes,
-            volumeRamp = alarm.volumeRamp
+        editorFlow.value = EditorHolder(
+            editId = alarm.id,
+            data = AlarmEditorInitialData(
+                isEditing = true,
+                hour = alarm.hour,
+                minute = alarm.minute,
+                enabled = alarm.enabled,
+                daysMask = alarm.daysMask,
+                label = alarm.label,
+                ringtoneUri = alarm.ringtoneUri,
+                ringtoneTitle = alarm.ringtoneDescription,
+                vibrate = alarm.vibrate,
+                snoozeMinutes = alarm.snoozeMinutes,
+                volumeRamp = alarm.volumeRamp
+            ),
+            suspendedForSoundPicker = false
         )
     }
 
+    fun suspendEditorForSoundPicker(draft: AlarmEditorInitialData) {
+        editorFlow.value = editorFlow.value.copy(
+            data = draft,
+            suspendedForSoundPicker = true
+        )
+        refreshSounds()
+    }
+
+    fun selectSoundAndResumeEditor(option: PlinthSoundOption) {
+        val current = editorFlow.value
+        if (current.data != null) {
+            editorFlow.value = current.copy(
+                data = current.data.copy(
+                    ringtoneUri = option.uri,
+                    ringtoneTitle = option.title
+                ),
+                suspendedForSoundPicker = false
+            )
+        }
+    }
+
+    fun resumeEditorIfSuspended() {
+        val current = editorFlow.value
+        if (current.suspendedForSoundPicker) {
+            editorFlow.value = current.copy(suspendedForSoundPicker = false)
+        }
+    }
+
     fun dismissEditor() {
-        editorFlow.value = null to null
+        editorFlow.value = EditorHolder()
     }
 
     fun saveFromEditor(result: AlarmEditorResult) {
-        val editId = editorFlow.value.first
-        editorFlow.value = null to null
+        val editId = editorFlow.value.editId
+        editorFlow.value = EditorHolder()
         val daysList = DaysMask.toDaysList(result.daysMask)
         viewModelScope.launch {
             if (editId == null) {
@@ -419,10 +538,12 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
                             minute = result.minute,
                             days = daysList,
                             label = result.label,
+                            ringtoneUri = result.ringtoneUri,
                             enabled = result.enabled,
                             vibrate = result.vibrate,
                             snoozeMinutes = result.snoozeMinutes,
-                            volumeRamp = result.volumeRamp
+                            volumeRamp = result.volumeRamp,
+                            includeRingtoneUri = true
                         )
                     )
                 }
@@ -435,10 +556,12 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
                             minute = result.minute,
                             days = daysList,
                             label = result.label,
+                            ringtoneUri = result.ringtoneUri,
                             enabled = result.enabled,
                             vibrate = result.vibrate,
                             snoozeMinutes = result.snoozeMinutes,
-                            volumeRamp = result.volumeRamp
+                            volumeRamp = result.volumeRamp,
+                            includeRingtoneUri = true
                         )
                     )
                 }
@@ -453,16 +576,343 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteAlarm(alarmId: Int) {
-        if (editorFlow.value.first == alarmId) {
-            editorFlow.value = null to null
+        if (editorFlow.value.editId == alarmId) {
+            editorFlow.value = EditorHolder()
         }
         viewModelScope.launch {
             executeSync { plinthRepo.deleteAlarm(alarmId) }
         }
     }
 
+    // --- Plinth Alarm Sounds (§8B) ---
+
+    fun refreshSounds() {
+        viewModelScope.launch {
+            executeSync { plinthRepo.refreshSounds() }
+        }
+    }
+
+    fun uploadAlarmSound(
+        filename: String,
+        audioBytes: ByteArray,
+        mimeType: String,
+        selectIntoDraft: Boolean = false
+    ) {
+        viewModelScope.launch {
+            transientFlow.value = transientFlow.value.copy(isUploadingSound = true)
+            when (val res = plinthRepo.uploadSound(filename, audioBytes, mimeType)) {
+                is PlinthResult.Success -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isUploadingSound = false,
+                        feedbackMessage = "Uploaded '${res.data.title}' to Plinth"
+                    )
+                    if (selectIntoDraft && editorFlow.value.data != null) {
+                        editorFlow.value = editorFlow.value.copy(
+                            data = editorFlow.value.data!!.copy(
+                                ringtoneUri = res.data.uri,
+                                ringtoneTitle = res.data.title
+                            )
+                        )
+                    }
+                }
+                is PlinthResult.AuthRequired -> {
+                    pendingRetryAction = { plinthRepo.uploadSound(filename, audioBytes, mimeType) }
+                    transientFlow.value = transientFlow.value.copy(
+                        isUploadingSound = false,
+                        showPinDialog = true,
+                        pinError = null
+                    )
+                }
+                is PlinthResult.ApiError -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isUploadingSound = false,
+                        feedbackMessage = res.message
+                    )
+                }
+                is PlinthResult.NetworkError -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isUploadingSound = false,
+                        feedbackMessage = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteAlarmSound(option: PlinthSoundOption) {
+        viewModelScope.launch {
+            executeSync(successMessage = "Deleted '${option.title}'") {
+                plinthRepo.deleteSound(option)
+            }
+        }
+    }
+
+    // --- Plinth Device Settings (§8A) ---
+
+    fun refreshDeviceSettings() {
+        viewModelScope.launch {
+            executeSync { plinthRepo.refreshDeviceSettings() }
+        }
+    }
+
+    fun patchDeviceSettings(
+        request: PlinthPatchSettingsRequest,
+        successMessage: String? = null
+    ) {
+        viewModelScope.launch {
+            executeSync(successMessage = successMessage) {
+                plinthRepo.updateDeviceSettings(request)
+            }
+        }
+    }
+
+    fun updateWebServerPin(pin: String) {
+        val trimmed = pin.trim()
+        val msg = if (trimmed.isEmpty()) "Plinth PIN cleared" else "Plinth PIN updated"
+        patchDeviceSettings(
+            request = PlinthPatchSettingsRequest(
+                webServer = PlinthPatchWebServerSettings(
+                    pin = trimmed,
+                    includePin = true
+                )
+            ),
+            successMessage = msg
+        )
+    }
+
+    fun probeRootBacklight() {
+        viewModelScope.launch {
+            executeSync {
+                val res = plinthRepo.probeRoot()
+                if (res is PlinthResult.Success) {
+                    rootProbeFlow.value = res.data
+                    val msg = if (res.data.rootAvailable) {
+                        "Root available (${res.data.detectedSysfsPath ?: "no sysfs match"})"
+                    } else {
+                        "su root unavailable on Plinth"
+                    }
+                    transientFlow.value = transientFlow.value.copy(feedbackMessage = msg)
+                }
+                res
+            }
+        }
+    }
+
+    fun testRootBacklight() {
+        viewModelScope.launch {
+            executeSync {
+                val res = plinthRepo.testRootBacklight()
+                if (res is PlinthResult.Success) {
+                    rootTestFlow.value = res.data
+                    transientFlow.value = transientFlow.value.copy(
+                        feedbackMessage = res.data.detail.ifBlank { "Backlight test completed" }
+                    )
+                }
+                res
+            }
+        }
+    }
+
+    // --- Plinth Google Calendar Sync & OAuth (§8C) ---
+
+    fun refreshCalendarStatus() {
+        viewModelScope.launch {
+            executeSync { plinthRepo.refreshCalendarStatus() }
+        }
+    }
+
+    fun saveCalendarOAuthCredentials(
+        credentialsJson: String? = null,
+        clientId: String? = null,
+        clientSecret: String? = null
+    ) {
+        viewModelScope.launch {
+            executeCalendarOp(successMessage = "Google OAuth credentials saved on Plinth") {
+                plinthRepo.saveCalendarOAuth(credentialsJson, clientId, clientSecret)
+            }
+        }
+    }
+
+    fun startCalendarAuthFlow() {
+        viewModelScope.launch {
+            transientFlow.value = transientFlow.value.copy(isCalendarBusy = true)
+            when (val res = plinthRepo.startCalendarAuth()) {
+                is PlinthResult.Success -> {
+                    authSessionFlow.value = res.data
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        feedbackMessage = "Open the sign-in URL, finish Google login, then paste the redirect URL"
+                    )
+                }
+                is PlinthResult.AuthRequired -> {
+                    pendingRetryAction = { plinthRepo.startCalendarAuth() }
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        showPinDialog = true
+                    )
+                }
+                is PlinthResult.ApiError -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        feedbackMessage = res.message
+                    )
+                }
+                is PlinthResult.NetworkError -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        feedbackMessage = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearCalendarAuthSession() {
+        authSessionFlow.value = null
+    }
+
+    fun completeCalendarAuthFlow(redirectInput: String, autoSync: Boolean = true) {
+        val sessionId = authSessionFlow.value?.sessionId ?: return
+        viewModelScope.launch {
+            transientFlow.value = transientFlow.value.copy(isCalendarBusy = true)
+            when (val res = plinthRepo.completeCalendarAuth(sessionId, redirectInput, autoSync)) {
+                is PlinthResult.Success -> {
+                    authSessionFlow.value = null
+                    val syncedCount = res.data.syncResult?.itemCount
+                    val msg = if (syncedCount != null) {
+                        "Signed in as ${res.data.accountEmail} ($syncedCount items synced)"
+                    } else {
+                        "Signed in as ${res.data.accountEmail}"
+                    }
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        feedbackMessage = msg
+                    )
+                }
+                is PlinthResult.AuthRequired -> {
+                    pendingRetryAction = { plinthRepo.completeCalendarAuth(sessionId, redirectInput, autoSync) }
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        showPinDialog = true
+                    )
+                }
+                is PlinthResult.ApiError -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        feedbackMessage = res.message
+                    )
+                }
+                is PlinthResult.NetworkError -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        feedbackMessage = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun disconnectCalendar() {
+        viewModelScope.launch {
+            authSessionFlow.value = null
+            executeCalendarOp(successMessage = "Google Calendar disconnected from Plinth") {
+                plinthRepo.disconnectCalendar()
+            }
+        }
+    }
+
+    fun syncCalendarNow() {
+        viewModelScope.launch {
+            transientFlow.value = transientFlow.value.copy(isCalendarBusy = true)
+            when (val res = plinthRepo.syncCalendarNow()) {
+                is PlinthResult.Success -> {
+                    val summary = buildString {
+                        append("Synced ${res.data.result.itemCount} items across ${res.data.result.calendarCount} calendars")
+                        res.data.result.warningMessage?.takeIf { it.isNotBlank() }?.let {
+                            append(" · $it")
+                        }
+                    }
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        feedbackMessage = summary
+                    )
+                }
+                is PlinthResult.AuthRequired -> {
+                    pendingRetryAction = { plinthRepo.syncCalendarNow() }
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        showPinDialog = true
+                    )
+                }
+                is PlinthResult.ApiError -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        feedbackMessage = res.message
+                    )
+                }
+                is PlinthResult.NetworkError -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isCalendarBusy = false,
+                        feedbackMessage = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleCalendarVisibility(calendarId: String, visible: Boolean) {
+        val status = uiState.value.calendarStatus ?: return
+        val nextVisibleIds = status.calendars
+            .filter { cal -> if (cal.id == calendarId) visible else cal.visible }
+            .map { it.id }
+        viewModelScope.launch {
+            executeCalendarOp {
+                plinthRepo.updateVisibleCalendars(visibleCalendarIds = nextVisibleIds, syncNow = true)
+            }
+        }
+    }
+
+    private suspend fun executeCalendarOp(
+        successMessage: String? = null,
+        block: suspend () -> PlinthResult<*>
+    ) {
+        transientFlow.value = transientFlow.value.copy(isCalendarBusy = true)
+        when (val result = block()) {
+            is PlinthResult.Success -> {
+                transientFlow.value = transientFlow.value.copy(
+                    isCalendarBusy = false,
+                    isOfflineStale = false,
+                    connectionError = null,
+                    feedbackMessage = successMessage ?: transientFlow.value.feedbackMessage
+                )
+            }
+            is PlinthResult.AuthRequired -> {
+                pendingRetryAction = block
+                transientFlow.value = transientFlow.value.copy(
+                    isCalendarBusy = false,
+                    showPinDialog = true,
+                    pinError = null
+                )
+            }
+            is PlinthResult.ApiError -> {
+                transientFlow.value = transientFlow.value.copy(
+                    isCalendarBusy = false,
+                    feedbackMessage = result.message
+                )
+            }
+            is PlinthResult.NetworkError -> {
+                transientFlow.value = transientFlow.value.copy(
+                    isCalendarBusy = false,
+                    isOfflineStale = true,
+                    feedbackMessage = result.message
+                )
+            }
+        }
+    }
+
     private suspend fun executeSync(
         silent: Boolean = false,
+        successMessage: String? = null,
         block: suspend () -> PlinthResult<*>
     ) {
         if (!silent) {
@@ -475,7 +925,8 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
                     isOfflineStale = false,
                     connectionError = null,
                     showPinDialog = false,
-                    pinError = null
+                    pinError = null,
+                    feedbackMessage = successMessage ?: transientFlow.value.feedbackMessage
                 )
             }
             is PlinthResult.AuthRequired -> {
@@ -489,7 +940,12 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
             is PlinthResult.ApiError -> {
                 transientFlow.value = transientFlow.value.copy(
                     isSyncing = false,
-                    connectionError = "${result.errorCode}: ${result.message}"
+                    connectionError = if (result.httpCode in 400..499 && successMessage == null && !silent) {
+                        transientFlow.value.connectionError
+                    } else {
+                        "${result.errorCode}: ${result.message}"
+                    },
+                    feedbackMessage = result.message
                 )
             }
             is PlinthResult.NetworkError -> {

@@ -12,15 +12,22 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -53,6 +60,10 @@ import com.finial.clock.ui.components.BackgroundPermissionChecklist
 fun SettingsScreen(
     contentBottomPadding: Dp,
     showFabClearance: Boolean,
+    plinthUiState: PlinthUiState,
+    onOpenPlinthSettings: () -> Unit,
+    onOpenCalendarSync: () -> Unit,
+    onOpenAlarmSounds: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel()
 ) {
@@ -112,6 +123,63 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (plinthUiState.endpoint != null) {
+                item(key = "plinth_device_hub") {
+                    val deviceSettings = plinthUiState.deviceSettings
+                    val calStatus = plinthUiState.calendarStatus
+                    val sounds = plinthUiState.sounds
+                    SettingsSection(
+                        title = "Plinth Desk Clock",
+                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                    ) {
+                        val deviceSummary = if (deviceSettings != null) {
+                            buildString {
+                                append(if (deviceSettings.clock.use24Hour) "24h clock" else "12h clock")
+                                append(" · ")
+                                append(if (deviceSettings.ambient.enabled) "Ambient on" else "Ambient off")
+                                append(" · Port ${deviceSettings.webServer.activePort}")
+                            }
+                        } else {
+                            "Clock display, ambient mode, PIN & hardware backlight"
+                        }
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Tune,
+                            title = "Plinth device settings",
+                            subtitle = deviceSummary,
+                            onClick = onOpenPlinthSettings
+                        )
+
+                        val calendarSummary = when {
+                            calStatus == null -> "Google OAuth, calendars & sync schedule"
+                            calStatus.signedIn -> {
+                                val email = calStatus.accountEmail?.ifBlank { null } ?: "Signed in"
+                                "$email · ${calStatus.itemCount} items"
+                            }
+                            calStatus.oauthConfigured -> "OAuth ready — finish Google sign-in"
+                            else -> "Set up Google Calendar sync on Plinth"
+                        }
+                        SettingsNavRow(
+                            icon = Icons.Rounded.CalendarMonth,
+                            title = "Google Calendar sync",
+                            subtitle = calendarSummary,
+                            onClick = onOpenCalendarSync
+                        )
+
+                        val soundsSummary = if (sounds != null) {
+                            "${sounds.uploadedFiles.size} uploaded · ${sounds.systemTones.size} system tones"
+                        } else {
+                            "Browse tones & upload custom alarm audio"
+                        }
+                        SettingsNavRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Alarm sounds & custom uploads",
+                            subtitle = soundsSummary,
+                            onClick = onOpenAlarmSounds
+                        )
+                    }
+                }
+            }
+
             item(key = "appearance") {
                 SettingsSection(
                     title = "Appearance",
@@ -360,5 +428,44 @@ private fun SettingsSection(
         ) {
             Column(modifier = Modifier.fillMaxWidth(), content = content)
         }
+    }
+}
+
+@Composable
+private fun SettingsNavRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

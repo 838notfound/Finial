@@ -432,4 +432,421 @@ class PlinthApiClientTest {
         assertTrue(missingSeekPos is PlinthResult.ApiError)
         assertEquals("validation_error", (missingSeekPos as PlinthResult.ApiError).errorCode)
     }
+
+    @Test
+    fun `getStatus parses extended v1_1 metadata and alarm ringtoneTitle`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "app": "Plinth",
+                  "appVersion": "1.1.0",
+                  "apiVersion": 1,
+                  "serverPort": 8420,
+                  "deviceTimeMillis": 1765560123456,
+                  "timezone": "Asia/Kolkata",
+                  "use24Hour": true,
+                  "accentColor": "amber",
+                  "defaultSnoozeMinutes": 10,
+                  "defaultVolumeRamp": true,
+                  "authRequired": false,
+                  "allFilesGranted": true,
+                  "soundsFolder": "/storage/emulated/0/Plinth/Sounds",
+                  "nextAlarm": null,
+                  "media": null
+                }
+                """.trimIndent()
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "alarms": [
+                    {
+                      "id": 7,
+                      "hour": 6,
+                      "minute": 30,
+                      "days": ["MON"],
+                      "daysMask": 1,
+                      "daysSummary": "Mon",
+                      "label": "Coffee",
+                      "ringtoneUri": "file:///storage/emulated/0/Plinth/Sounds/chime.mp3",
+                      "ringtoneTitle": "Chime",
+                      "enabled": true,
+                      "vibrate": true,
+                      "snoozeMinutes": 9,
+                      "volumeRamp": true,
+                      "nextTriggerMillis": 1765610400000
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+
+        val statusRes = client.getStatus(endpoint, pin = null)
+        assertTrue(statusRes is PlinthResult.Success)
+        val status = (statusRes as PlinthResult.Success).data
+        assertEquals("1.1.0", status.appVersion)
+        assertEquals("amber", status.accentColor)
+        assertTrue(status.allFilesGranted)
+        assertEquals("/storage/emulated/0/Plinth/Sounds", status.soundsFolder)
+
+        val alarmsRes = client.getAlarms(endpoint, pin = null)
+        assertTrue(alarmsRes is PlinthResult.Success)
+        val alarm = (alarmsRes as PlinthResult.Success).data.single()
+        assertEquals("file:///storage/emulated/0/Plinth/Sounds/chime.mp3", alarm.ringtoneUri)
+        assertEquals("Chime", alarm.ringtoneTitle)
+        assertEquals("Chime", alarm.ringtoneDescription)
+    }
+
+    @Test
+    fun `updateAlarm differentiates omitted ringtoneUri, explicit null reset, and silent empty string`() = runTest {
+        val alarmBody = """
+            {"id":5,"hour":8,"minute":0,"days":[],"daysMask":0,"daysSummary":"Once","label":"Work","ringtoneUri":null,"ringtoneTitle":"Default alarm sound","enabled":true,"vibrate":true,"snoozeMinutes":9,"volumeRamp":false,"nextTriggerMillis":null}
+        """.trimIndent()
+        repeat(4) {
+            server.enqueue(MockResponse().setResponseCode(200).setBody(alarmBody))
+        }
+
+        client.updateAlarm(
+            endpoint = endpoint,
+            pin = null,
+            alarmId = 5,
+            request = PlinthUpdateAlarmRequest(hour = 8, includeRingtoneUri = false)
+        )
+        val reqOmitted = server.takeRequest().body.readUtf8()
+        assertFalse(reqOmitted.contains("ringtoneUri"))
+
+        client.updateAlarm(
+            endpoint = endpoint,
+            pin = null,
+            alarmId = 5,
+            request = PlinthUpdateAlarmRequest(ringtoneUri = null, includeRingtoneUri = true)
+        )
+        val reqNull = server.takeRequest().body.readUtf8()
+        assertTrue(reqNull.contains(""""ringtoneUri":null"""))
+
+        client.updateAlarm(
+            endpoint = endpoint,
+            pin = null,
+            alarmId = 5,
+            request = PlinthUpdateAlarmRequest(ringtoneUri = "", includeRingtoneUri = true)
+        )
+        val reqSilent = server.takeRequest().body.readUtf8()
+        assertTrue(reqSilent.contains(""""ringtoneUri":"""))
+
+        client.createAlarm(
+            endpoint = endpoint,
+            pin = null,
+            request = PlinthCreateAlarmRequest(
+                hour = 7,
+                minute = 15,
+                ringtoneUri = "file:///storage/emulated/0/Plinth/Sounds/gong.ogg",
+                includeRingtoneUri = true
+            )
+        )
+        val reqCreate = server.takeRequest().body.readUtf8()
+        assertTrue(reqCreate.contains(""""ringtoneUri":"file:///storage/emulated/0/Plinth/Sounds/gong.ogg""""))
+    }
+
+    @Test
+    fun `settings endpoints parse all categories, serialize pin updates carefully, and validate ranges`() = runTest {
+        val settingsJson = """
+            {
+              "clock": {
+                "use24Hour": true,
+                "showSeconds": true,
+                "accentColor": "amber",
+                "burnInShift": false,
+                "deskBrightness": 72
+              },
+              "calendar": {
+                "lookahead": "month_end",
+                "syncBirthdays": false,
+                "syncTasks": true,
+                "includeUndatedTasks": false,
+                "weekStartMonday": false,
+                "syncIntervalMinutes": 180,
+                "hiddenCalendarIds": ["holidays@group.v.calendar.google.com"]
+              },
+              "ambient": {
+                "enabled": true,
+                "startMinutes": 1320,
+                "endMinutes": 420,
+                "startTime": "22:00",
+                "endTime": "07:00",
+                "daysMask": 31,
+                "days": ["MON", "TUE", "WED", "THU", "FRI"],
+                "wakeSeconds": 12,
+                "wakeBrightness": 20,
+                "nonRootBehavior": "display_sleep"
+              },
+              "root": {
+                "enabled": true,
+                "sysfsPathOverride": "/sys/class/backlight/panel0/brightness",
+                "detectedSysfsPath": "/sys/class/backlight/panel0/brightness",
+                "maxBrightness": 4095
+              },
+              "alarms": {
+                "defaultSnoozeMinutes": 15,
+                "defaultVolumeRamp": false
+              },
+              "webServer": {
+                "enabled": true,
+                "preferredPort": 8420,
+                "activePort": 8420,
+                "pinSet": true
+              },
+              "storage": {
+                "allFilesGranted": true,
+                "soundsFolder": "/storage/emulated/0/Plinth/Sounds"
+              }
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(settingsJson))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(settingsJson))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(settingsJson))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"rootAvailable":true,"detectedSysfsPath":"/sys/class/backlight/panel0/brightness","maxBrightness":4095,"currentBrightness":512,"sysfsPathOverride":""}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"success":true,"detail":"Backlight cycled ok","detectedSysfsPath":"/sys/class/backlight/panel0/brightness","maxBrightness":4095}"""
+            )
+        )
+
+        val getRes = client.getSettings(endpoint, pin = "1234")
+        assertTrue(getRes is PlinthResult.Success)
+        val settings = (getRes as PlinthResult.Success).data
+        assertTrue(settings.clock.use24Hour)
+        assertEquals("amber", settings.clock.accentColor)
+        assertEquals(72, settings.clock.deskBrightness)
+        assertEquals("month_end", settings.calendar.lookahead)
+        assertEquals(180, settings.calendar.syncIntervalMinutes)
+        assertEquals(31, settings.ambient.daysMask)
+        assertEquals(4095, settings.root.maxBrightness)
+        assertEquals(15, settings.alarms.defaultSnoozeMinutes)
+        assertTrue(settings.webServer.pinSet)
+        assertTrue(settings.storage.allFilesGranted)
+        assertEquals("/api/v1/settings", server.takeRequest().path)
+
+        client.patchSettings(
+            endpoint = endpoint,
+            pin = "1234",
+            request = PlinthPatchSettingsRequest(
+                webServer = PlinthPatchWebServerSettings(preferredPort = 9000, includePin = false)
+            )
+        )
+        val patchNoPin = server.takeRequest()
+        assertEquals("PATCH", patchNoPin.method)
+        val patchNoPinBody = patchNoPin.body.readUtf8()
+        assertTrue(patchNoPinBody.contains(""""preferredPort":9000"""))
+        assertFalse(patchNoPinBody.contains(""""pin""""))
+
+        client.patchSettings(
+            endpoint = endpoint,
+            pin = "1234",
+            request = PlinthPatchSettingsRequest(
+                webServer = PlinthPatchWebServerSettings(pin = "", includePin = true)
+            )
+        )
+        val patchClearPinBody = server.takeRequest().body.readUtf8()
+        assertTrue(patchClearPinBody.contains(""""pin":"""))
+
+        val probeRes = client.probeRoot(endpoint, pin = "1234")
+        assertTrue(probeRes is PlinthResult.Success)
+        assertEquals(4095, (probeRes as PlinthResult.Success).data.maxBrightness)
+        assertEquals("/api/v1/settings/root/probe", server.takeRequest().path)
+
+        val testRes = client.testRootBacklight(endpoint, pin = "1234")
+        assertTrue(testRes is PlinthResult.Success)
+        assertTrue((testRes as PlinthResult.Success).data.success)
+        assertEquals("/api/v1/settings/root/test", server.takeRequest().path)
+
+        val invalidAccent = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(clock = PlinthPatchClockSettings(accentColor = "neon_pink"))
+        )
+        assertTrue(invalidAccent is PlinthResult.ApiError)
+
+        val invalidSnooze = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(alarms = PlinthPatchAlarmDefaultsSettings(defaultSnoozeMinutes = 7))
+        )
+        assertTrue(invalidSnooze is PlinthResult.ApiError)
+
+        val invalidPort = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(webServer = PlinthPatchWebServerSettings(preferredPort = 80))
+        )
+        assertTrue(invalidPort is PlinthResult.ApiError)
+    }
+
+    @Test
+    fun `sounds endpoints list tones, upload raw binary audio with size guard, and delete uploads`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "allFilesGranted": true,
+                  "soundsFolder": "/storage/emulated/0/Plinth/Sounds",
+                  "systemDefaults": [{"uri": null, "title": "Default alarm sound", "category": "default", "sizeBytes": 0}],
+                  "systemTones": [{"uri": "content://media/internal/audio/media/42", "title": "Argon", "category": "system", "sizeBytes": 0}],
+                  "uploadedFiles": [{"uri": "file:///storage/emulated/0/Plinth/Sounds/Morning%20Chime.mp3", "title": "Morning Chime", "category": "uploaded", "sizeBytes": 4, "relativePath": "Morning Chime.mp3"}],
+                  "storageFiles": []
+                }
+                """.trimIndent()
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(201).setBody(
+                """{"uri":"file:///storage/emulated/0/Plinth/Sounds/Morning%20Chime.mp3","title":"Morning Chime","category":"uploaded","sizeBytes":4,"relativePath":"Morning Chime.mp3"}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"deletedFilename":"Morning Chime.mp3","uri":"file:///storage/emulated/0/Plinth/Sounds/Morning%20Chime.mp3"}"""
+            )
+        )
+
+        val listRes = client.getSounds(endpoint, pin = null)
+        assertTrue(listRes is PlinthResult.Success)
+        val list = (listRes as PlinthResult.Success).data
+        assertEquals(1, list.systemDefaults.size)
+        assertEquals("Argon", list.systemTones.single().title)
+        assertTrue(list.uploadedFiles.single().isDeletableCustomUpload)
+        assertEquals("/api/v1/sounds", server.takeRequest().path)
+
+        val payload = byteArrayOf(0x49, 0x44, 0x33, 0x03)
+        val uploadRes = client.uploadSound(
+            endpoint = endpoint,
+            pin = "1234",
+            filename = "Morning Chime.mp3",
+            audioBytes = payload,
+            mimeType = "audio/mpeg"
+        )
+        assertTrue(uploadRes is PlinthResult.Success)
+        assertEquals("Morning Chime", (uploadRes as PlinthResult.Success).data.title)
+        val uploadReq = server.takeRequest()
+        assertEquals("POST", uploadReq.method)
+        assertEquals("/api/v1/sounds?filename=Morning%20Chime.mp3", uploadReq.path)
+        assertEquals("Morning Chime.mp3", uploadReq.getHeader("X-Filename"))
+        assertEquals(4, uploadReq.bodySize)
+
+        val badExt = client.uploadSound(endpoint, null, "virus.exe", payload)
+        assertTrue(badExt is PlinthResult.ApiError)
+        assertEquals("upload_error", (badExt as PlinthResult.ApiError).errorCode)
+
+        val oversized = client.uploadSound(endpoint, null, "huge.mp3", ByteArray(15 * 1024 * 1024 + 1))
+        assertTrue(oversized is PlinthResult.ApiError)
+        assertEquals(413, (oversized as PlinthResult.ApiError).httpCode)
+
+        val deleteRes = client.deleteSound(
+            endpoint = endpoint,
+            pin = "1234",
+            uriOrFilename = "file:///storage/emulated/0/Plinth/Sounds/Morning%20Chime.mp3",
+            isUri = true
+        )
+        assertTrue(deleteRes is PlinthResult.Success)
+        assertEquals("Morning Chime.mp3", (deleteRes as PlinthResult.Success).data)
+        val delReq = server.takeRequest()
+        assertEquals("DELETE", delReq.method)
+        assertTrue(delReq.path!!.startsWith("/api/v1/sounds?uri="))
+    }
+
+    @Test
+    fun `calendar endpoints handle status, oauth setup, pkce auth, sync, and visibility`() = runTest {
+        val statusJson = """
+            {
+              "oauthConfigured": true,
+              "oauthClientIdPreview": "123456...apps.googleusercontent.com",
+              "signedIn": true,
+              "accountEmail": "alex@example.com",
+              "lastSyncMillis": 1765560900000,
+              "lastSyncStatus": "ok",
+              "itemCount": 14,
+              "calendars": [
+                {"id": "primary", "summary": "Personal", "colorHex": "#039BE5", "isPrimary": true, "visible": true},
+                {"id": "work", "summary": "Work", "colorHex": "#33B679", "isPrimary": false, "visible": false}
+              ],
+              "hiddenCalendarIds": ["work"]
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(statusJson))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(statusJson))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"sessionId":"sess_1","authUrl":"https://accounts.google.com/o/oauth2/v2/auth?client_id=abc","redirectUri":"http://127.0.0.1:51234"}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"accountEmail":"alex@example.com","syncResult":{"success":true,"itemCount":14,"calendarCount":1},"status":$statusJson}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"result":{"success":true,"itemCount":16,"calendarCount":2,"warningMessage":null},"status":$statusJson}"""
+            )
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(statusJson))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"oauthConfigured":true,"signedIn":false,"calendars":[],"hiddenCalendarIds":[]}"""
+            )
+        )
+
+        val calStatusRes = client.getCalendarStatus(endpoint, pin = "1234")
+        assertTrue(calStatusRes is PlinthResult.Success)
+        val calStatus = (calStatusRes as PlinthResult.Success).data
+        assertEquals("alex@example.com", calStatus.accountEmail)
+        assertEquals(2, calStatus.calendars.size)
+        assertEquals("/api/v1/calendar/status", server.takeRequest().path)
+
+        val oauthRes = client.saveCalendarOAuth(
+            endpoint, "1234",
+            PlinthCalendarOAuthRequest(credentialsJson = """{"installed":{"client_id":"abc"}}""")
+        )
+        assertTrue(oauthRes is PlinthResult.Success)
+        assertEquals("/api/v1/calendar/oauth", server.takeRequest().path)
+
+        val startRes = client.startCalendarAuth(endpoint, "1234")
+        assertTrue(startRes is PlinthResult.Success)
+        assertEquals("sess_1", (startRes as PlinthResult.Success).data.sessionId)
+        assertEquals("/api/v1/calendar/auth/start", server.takeRequest().path)
+
+        val completeRes = client.completeCalendarAuth(
+            endpoint = endpoint,
+            pin = "1234",
+            sessionId = "sess_1",
+            redirectInput = "http://127.0.0.1:51234/?code=4/0A&state=xyz",
+            autoSync = true
+        )
+        assertTrue(completeRes is PlinthResult.Success)
+        assertEquals(14, (completeRes as PlinthResult.Success).data.syncResult?.itemCount)
+        assertEquals("/api/v1/calendar/auth/complete", server.takeRequest().path)
+
+        val syncRes = client.syncCalendarNow(endpoint, "1234")
+        assertTrue(syncRes is PlinthResult.Success)
+        assertEquals(16, (syncRes as PlinthResult.Success).data.result.itemCount)
+        assertEquals("/api/v1/calendar/sync", server.takeRequest().path)
+
+        val visRes = client.updateVisibleCalendars(
+            endpoint, "1234",
+            PlinthCalendarVisibleRequest(visibleCalendarIds = listOf("primary", "work"), syncNow = true)
+        )
+        assertTrue(visRes is PlinthResult.Success)
+        val visReq = server.takeRequest()
+        assertEquals("PUT", visReq.method)
+        assertEquals("/api/v1/calendar/visible", visReq.path)
+
+        val disconnectRes = client.disconnectCalendar(endpoint, "1234")
+        assertTrue(disconnectRes is PlinthResult.Success)
+        assertFalse((disconnectRes as PlinthResult.Success).data.signedIn)
+        assertEquals("/api/v1/calendar/auth/disconnect", server.takeRequest().path)
+    }
 }

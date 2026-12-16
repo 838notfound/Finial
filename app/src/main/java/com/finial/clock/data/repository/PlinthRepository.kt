@@ -4,19 +4,32 @@ import com.finial.clock.data.local.PlinthCacheDao
 import com.finial.clock.data.local.toCachedEntity
 import com.finial.clock.data.local.toDomain
 import com.finial.clock.data.plinth.PlinthApiClient
+import com.finial.clock.data.plinth.PlinthCalendarOAuthRequest
+import com.finial.clock.data.plinth.PlinthCalendarVisibleRequest
 import com.finial.clock.data.plinth.PlinthCreateAlarmRequest
 import com.finial.clock.data.plinth.PlinthNsdDiscovery
 import com.finial.clock.data.plinth.PlinthPatchMediaRequest
+import com.finial.clock.data.plinth.PlinthPatchSettingsRequest
 import com.finial.clock.data.plinth.PlinthPostMediaRequest
 import com.finial.clock.data.plinth.PlinthResult
 import com.finial.clock.data.plinth.PlinthUpdateAlarmRequest
 import com.finial.clock.data.prefs.FinialPreferencesDataStore
 import com.finial.clock.domain.PlinthAlarm
+import com.finial.clock.domain.PlinthCalendarAuthCompleteResponse
+import com.finial.clock.domain.PlinthCalendarAuthStart
+import com.finial.clock.domain.PlinthCalendarStatus
+import com.finial.clock.domain.PlinthCalendarSyncResponse
+import com.finial.clock.domain.PlinthDeviceSettings
 import com.finial.clock.domain.PlinthEndpoint
 import com.finial.clock.domain.PlinthMediaCommandsResponse
 import com.finial.clock.domain.PlinthMediaState
+import com.finial.clock.domain.PlinthRootProbeResult
+import com.finial.clock.domain.PlinthRootTestResult
+import com.finial.clock.domain.PlinthSoundOption
+import com.finial.clock.domain.PlinthSoundsResponse
 import com.finial.clock.domain.PlinthStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +59,15 @@ class PlinthRepository(
 
     private val _mediaStateFlow = MutableStateFlow<PlinthMediaState?>(null)
     val mediaStateFlow: StateFlow<PlinthMediaState?> = _mediaStateFlow.asStateFlow()
+
+    private val _deviceSettingsFlow = MutableStateFlow<PlinthDeviceSettings?>(null)
+    val deviceSettingsFlow: StateFlow<PlinthDeviceSettings?> = _deviceSettingsFlow.asStateFlow()
+
+    private val _calendarStatusFlow = MutableStateFlow<PlinthCalendarStatus?>(null)
+    val calendarStatusFlow: StateFlow<PlinthCalendarStatus?> = _calendarStatusFlow.asStateFlow()
+
+    private val _soundsFlow = MutableStateFlow<PlinthSoundsResponse?>(null)
+    val soundsFlow: StateFlow<PlinthSoundsResponse?> = _soundsFlow.asStateFlow()
 
     val endpointFlow: Flow<PlinthEndpoint?> = prefs.lastEndpointFlow
 
@@ -103,11 +125,14 @@ class PlinthRepository(
     suspend fun disconnect() {
         prefs.clearEndpoint()
         _mediaStateFlow.value = null
+        _deviceSettingsFlow.value = null
+        _calendarStatusFlow.value = null
+        _soundsFlow.value = null
     }
 
     /**
-     * Fetches `/api/v1/status`, `/api/v1/alarms`, and `/api/v1/media` together per
-     * PLINTH_CLIENT_GUIDELINES.md §8/§9 and caches alarms + status in Room.
+     * Fetches `/api/v1/status`, `/api/v1/alarms`, `/api/v1/media`, and (best-effort) `/api/v1/settings`
+     * + `/api/v1/calendar/status` per PLINTH_CLIENT_GUIDELINES.md §10.1.
      */
     suspend fun refreshAll(allowNsdFallback: Boolean = true): PlinthResult<PlinthSyncSnapshot> {
         return syncMutex.withLock {
@@ -151,7 +176,7 @@ class PlinthRepository(
     // --- Media Operations (§7) ---
 
     suspend fun refreshMedia(includeArtwork: Boolean = true): PlinthResult<PlinthMediaState> {
-        return executeMediaWithFallback { endpoint, pin ->
+        return executeWithEndpointFallback { endpoint, pin ->
             apiClient.getMedia(endpoint, pin, includeArtwork = includeArtwork)
         }.also { result ->
             if (result is PlinthResult.Success) {
@@ -162,7 +187,7 @@ class PlinthRepository(
 
     suspend fun postMedia(request: PlinthPostMediaRequest): PlinthResult<PlinthMediaState> {
         return mediaMutationMutex.withLock {
-            executeMediaWithFallback { endpoint, pin ->
+            executeWithEndpointFallback { endpoint, pin ->
                 apiClient.postMedia(endpoint, pin, request)
             }.also { result ->
                 if (result is PlinthResult.Success) {
@@ -180,7 +205,7 @@ class PlinthRepository(
 
     suspend fun patchMedia(request: PlinthPatchMediaRequest): PlinthResult<PlinthMediaState> {
         return mediaMutationMutex.withLock {
-            executeMediaWithFallback { endpoint, pin ->
+            executeWithEndpointFallback { endpoint, pin ->
                 apiClient.patchMedia(endpoint, pin, request)
             }.also { result ->
                 if (result is PlinthResult.Success) {
@@ -192,7 +217,7 @@ class PlinthRepository(
 
     suspend fun deleteMedia(): PlinthResult<PlinthMediaState> {
         return mediaMutationMutex.withLock {
-            executeMediaWithFallback { endpoint, pin ->
+            executeWithEndpointFallback { endpoint, pin ->
                 apiClient.deleteMedia(endpoint, pin)
             }.also { result ->
                 if (result is PlinthResult.Success) {
@@ -206,7 +231,7 @@ class PlinthRepository(
         action: String,
         positionMillis: Long? = null
     ): PlinthResult<PlinthMediaState?> {
-        return executeMediaWithFallback { endpoint, pin ->
+        return executeWithEndpointFallback { endpoint, pin ->
             apiClient.postMediaCommand(endpoint, pin, action, positionMillis)
         }.also { result ->
             if (result is PlinthResult.Success && result.data != null) {
@@ -217,7 +242,7 @@ class PlinthRepository(
 
     /**
      * Long-poll endpoint (`GET /api/v1/media/commands`). Intentionally runs outside [syncMutex]
-     * so 25s waiting never blocks alarm or media state mutations.
+     * so 25s waiting never blocks alarm, settings, or media state mutations.
      */
     suspend fun pollMediaCommands(
         afterSeq: Long,
@@ -229,12 +254,231 @@ class PlinthRepository(
         return apiClient.pollMediaCommands(endpoint, pin, afterSeq = afterSeq, waitMs = waitMs)
     }
 
+    // --- Device Settings Operations (§8A) ---
+
+    suspend fun refreshDeviceSettings(): PlinthResult<PlinthDeviceSettings> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.getSettings(endpoint, pin)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _deviceSettingsFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun updateDeviceSettings(
+        request: PlinthPatchSettingsRequest
+    ): PlinthResult<PlinthDeviceSettings> {
+        val before = endpointFlow.first()
+        val prevPin = before?.let { prefs.getPin(it.key) }
+        val res = executeWithEndpointFallback { endpoint, pin ->
+            apiClient.patchSettings(endpoint, pin, request)
+        }
+        if (res is PlinthResult.Success) {
+            _deviceSettingsFlow.value = res.data
+            val activeEndpoint = endpointFlow.first()
+            if (request.webServer?.includePin == true && activeEndpoint != null) {
+                val updatedPin = request.webServer.pin?.takeIf { it.isNotEmpty() }
+                prefs.savePin(activeEndpoint.key, updatedPin)
+            }
+            val newPreferredPort = request.webServer?.preferredPort
+            val webEnabled = request.webServer?.enabled
+            if ((newPreferredPort != null || webEnabled != null) && activeEndpoint != null) {
+                delay(350L)
+                if (webEnabled != false) {
+                    val targetPort = when {
+                        newPreferredPort != null && newPreferredPort in 1024..65535 -> newPreferredPort
+                        else -> activeEndpoint.port
+                    }
+                    val targetEndpoint = if (targetPort != activeEndpoint.port) {
+                        val moved = activeEndpoint.copy(port = targetPort)
+                        prefs.saveEndpoint(moved)
+                        if (!prevPin.isNullOrBlank()) {
+                            val pinToKeep = if (request.webServer?.includePin == true) {
+                                request.webServer.pin?.takeIf { it.isNotEmpty() }
+                            } else {
+                                prevPin
+                            }
+                            prefs.savePin(moved.key, pinToKeep)
+                        }
+                        moved
+                    } else {
+                        reResolveEndpointAfterFailure(activeEndpoint) ?: activeEndpoint
+                    }
+                    refreshStatusAndAlarmsOnly(targetEndpoint)
+                }
+            } else if (activeEndpoint != null) {
+                refreshStatusAndAlarmsOnly(activeEndpoint)
+            }
+        }
+        return res
+    }
+
+    suspend fun probeRoot(): PlinthResult<PlinthRootProbeResult> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.probeRoot(endpoint, pin)
+        }
+    }
+
+    suspend fun testRootBacklight(): PlinthResult<PlinthRootTestResult> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.testRootBacklight(endpoint, pin)
+        }
+    }
+
+    // --- Alarm Sounds Operations (§8B) ---
+
+    suspend fun refreshSounds(): PlinthResult<PlinthSoundsResponse> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.getSounds(endpoint, pin)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _soundsFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun uploadSound(
+        filename: String,
+        audioBytes: ByteArray,
+        mimeType: String = "audio/mpeg"
+    ): PlinthResult<PlinthSoundOption> {
+        val uploadRes = executeWithEndpointFallback { endpoint, pin ->
+            apiClient.uploadSound(endpoint, pin, filename, audioBytes, mimeType)
+        }
+        if (uploadRes is PlinthResult.Success) {
+            refreshSounds()
+            endpointFlow.first()?.let { refreshStatusAndAlarmsOnly(it) }
+        }
+        return uploadRes
+    }
+
+    suspend fun deleteSound(sound: PlinthSoundOption): PlinthResult<String> {
+        val target = sound.uri?.takeIf { it.isNotBlank() } ?: sound.relativePath
+        val isUri = !sound.uri.isNullOrBlank()
+        val delRes = executeWithEndpointFallback { endpoint, pin ->
+            apiClient.deleteSound(endpoint, pin, target, isUri = isUri)
+        }
+        if (delRes is PlinthResult.Success) {
+            refreshSounds()
+            endpointFlow.first()?.let { refreshStatusAndAlarmsOnly(it) }
+        }
+        return delRes
+    }
+
+    // --- Calendar Sync Operations (§8C) ---
+
+    suspend fun refreshCalendarStatus(): PlinthResult<PlinthCalendarStatus> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.getCalendarStatus(endpoint, pin)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _calendarStatusFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun saveCalendarOAuth(
+        credentialsJson: String? = null,
+        clientId: String? = null,
+        clientSecret: String? = null
+    ): PlinthResult<PlinthCalendarStatus> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.saveCalendarOAuth(
+                endpoint = endpoint,
+                pin = pin,
+                request = PlinthCalendarOAuthRequest(
+                    clientId = clientId?.trim()?.takeIf { it.isNotEmpty() },
+                    clientSecret = clientSecret?.trim()?.takeIf { it.isNotEmpty() },
+                    credentialsJson = credentialsJson?.trim()?.takeIf { it.isNotEmpty() }
+                )
+            )
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _calendarStatusFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun startCalendarAuth(): PlinthResult<PlinthCalendarAuthStart> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.startCalendarAuth(endpoint, pin)
+        }
+    }
+
+    suspend fun completeCalendarAuth(
+        sessionId: String,
+        redirectInput: String,
+        autoSync: Boolean = true
+    ): PlinthResult<PlinthCalendarAuthCompleteResponse> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.completeCalendarAuth(endpoint, pin, sessionId, redirectInput, autoSync)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _calendarStatusFlow.value = res.data.status
+            }
+        }
+    }
+
+    suspend fun disconnectCalendar(): PlinthResult<PlinthCalendarStatus> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.disconnectCalendar(endpoint, pin)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _calendarStatusFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun syncCalendarNow(): PlinthResult<PlinthCalendarSyncResponse> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.syncCalendarNow(endpoint, pin)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _calendarStatusFlow.value = res.data.status
+            }
+        }
+    }
+
+    suspend fun updateVisibleCalendars(
+        visibleCalendarIds: List<String>,
+        syncNow: Boolean = true
+    ): PlinthResult<PlinthCalendarStatus> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.updateVisibleCalendars(
+                endpoint = endpoint,
+                pin = pin,
+                request = PlinthCalendarVisibleRequest(
+                    visibleCalendarIds = visibleCalendarIds,
+                    syncNow = syncNow
+                )
+            )
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _calendarStatusFlow.value = res.data
+                refreshDeviceSettings()
+            }
+        }
+    }
+
     suspend fun reResolveEndpointAfterFailure(current: PlinthEndpoint): PlinthEndpoint? {
         val resolved = nsdDiscovery.resolveFirstOrMatch(current.serviceName) ?: return null
         if (resolved != current) {
             prefs.saveEndpoint(resolved)
         }
         return resolved
+    }
+
+    private suspend fun refreshStatusAndAlarmsOnly(endpoint: PlinthEndpoint) {
+        val pin = prefs.getPin(endpoint.key)
+        val statusRes = apiClient.getStatus(endpoint, pin)
+        val alarmsRes = apiClient.getAlarms(endpoint, pin)
+        if (statusRes is PlinthResult.Success) {
+            cacheDao.upsertStatus(statusRes.data.toCachedEntity(endpoint.key))
+        }
+        if (alarmsRes is PlinthResult.Success) {
+            cacheDao.replaceAlarms(endpoint.key, alarmsRes.data.map { it.toCachedEntity(endpoint.key) })
+        }
     }
 
     private fun updateMediaCachePreservingArtwork(
@@ -252,7 +496,7 @@ class PlinthRepository(
         _mediaStateFlow.value = incoming.copy(artworkBase64 = preservedBase64)
     }
 
-    private suspend fun <T> executeMediaWithFallback(
+    private suspend fun <T> executeWithEndpointFallback(
         block: suspend (PlinthEndpoint, String?) -> PlinthResult<T>
     ): PlinthResult<T> {
         val endpoint = ensureEndpointReady()
@@ -354,6 +598,16 @@ class PlinthRepository(
                     fetchedIncludeArtwork = mediaRes.data.artworkBase64 != null
                 )
             }
+        }
+
+        // Best-effort sync of Plinth device settings and Google Calendar status (§10.1)
+        when (val settingsRes = apiClient.getSettings(endpoint, pin)) {
+            is PlinthResult.Success -> _deviceSettingsFlow.value = settingsRes.data
+            else -> Unit
+        }
+        when (val calRes = apiClient.getCalendarStatus(endpoint, pin)) {
+            is PlinthResult.Success -> _calendarStatusFlow.value = calRes.data
+            else -> Unit
         }
 
         return PlinthResult.Success(

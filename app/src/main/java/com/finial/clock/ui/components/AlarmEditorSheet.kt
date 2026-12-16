@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -64,6 +65,7 @@ data class AlarmEditorInitialData(
     val daysMask: Int,
     val label: String,
     val ringtoneUri: String?,
+    val ringtoneTitle: String? = null,
     val vibrate: Boolean,
     val snoozeMinutes: Int,
     val volumeRamp: Boolean
@@ -75,6 +77,7 @@ data class AlarmEditorResult(
     val enabled: Boolean,
     val daysMask: Int,
     val label: String,
+    val ringtoneUri: String? = null,
     val vibrate: Boolean,
     val snoozeMinutes: Int,
     val volumeRamp: Boolean
@@ -87,6 +90,7 @@ fun AlarmEditorSheet(
     use24Hour: Boolean,
     onDismissRequest: () -> Unit,
     onSave: (AlarmEditorResult) -> Unit,
+    onOpenSoundPicker: ((AlarmEditorInitialData) -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     val sheetState = rememberBottomSheetState(
@@ -106,12 +110,23 @@ fun AlarmEditorSheet(
     var volumeRamp by rememberSaveable { mutableStateOf(initial.volumeRamp) }
     var splitMenuExpanded by remember { mutableStateOf(false) }
 
+    fun buildDraft(): AlarmEditorInitialData = initial.copy(
+        hour = timePickerState.hour,
+        minute = timePickerState.minute,
+        daysMask = daysMask,
+        label = label.trim().take(80),
+        vibrate = vibrate,
+        snoozeMinutes = snoozeMinutes.coerceIn(1, 60),
+        volumeRamp = volumeRamp
+    )
+
     fun buildResult(enabledOverride: Boolean): AlarmEditorResult = AlarmEditorResult(
         hour = timePickerState.hour,
         minute = timePickerState.minute,
         enabled = enabledOverride,
         daysMask = daysMask,
         label = label.trim().take(80),
+        ringtoneUri = initial.ringtoneUri,
         vibrate = vibrate,
         snoozeMinutes = snoozeMinutes.coerceIn(1, 60),
         volumeRamp = volumeRamp
@@ -195,9 +210,17 @@ fun AlarmEditorSheet(
                 )
             }
 
-            // Read-only Plinth ringtone indicator per PLINTH_CLIENT_GUIDELINES.md §8.3
+            // Plinth alarm sound selector opening dedicated AlarmSoundsScreen (§8B)
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (onOpenSoundPicker != null) {
+                            Modifier.clickable { onOpenSoundPicker(buildDraft()) }
+                        } else {
+                            Modifier
+                        }
+                    ),
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainer
             ) {
@@ -216,18 +239,25 @@ fun AlarmEditorSheet(
                     Spacer(modifier = Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Plinth ringtone",
+                            text = "Alarm sound",
                             style = MaterialTheme.typography.titleSmall
                         )
-                        val desc = when {
-                            initial.ringtoneUri == null -> "Default alarm sound (managed on Plinth)"
-                            initial.ringtoneUri.isEmpty() -> "Silent (managed on Plinth)"
-                            else -> "Custom Plinth ringtone (preserved on save)"
+                        val desc = initial.ringtoneTitle?.trim()?.ifEmpty { null } ?: when {
+                            initial.ringtoneUri == null -> "Default alarm sound"
+                            initial.ringtoneUri.isEmpty() -> "Silent"
+                            else -> "Custom Plinth ringtone"
                         }
                         Text(
                             text = desc,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (onOpenSoundPicker != null) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Choose or upload alarm sound",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
