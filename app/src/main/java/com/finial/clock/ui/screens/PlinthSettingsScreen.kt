@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,6 +62,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -95,6 +98,16 @@ private enum class AmbientTimeTarget {
     START,
     END
 }
+
+private val CLOCK_FONT_OPTIONS = listOf(
+    "default" to "Roboto (Default)",
+    "barlow_condensed" to "Barlow Condensed",
+    "roboto_mono" to "Roboto Mono",
+    "rubik" to "Rubik",
+    "roboto_slab" to "Roboto Slab",
+    "space_grotesk" to "Space Grotesk",
+    "inter" to "Inter"
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -379,6 +392,64 @@ fun PlinthSettingsScreen(
                                 }
                             }
                         }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Clock font",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CLOCK_FONT_OPTIONS.forEach { (key, label) ->
+                                    ToggleButton(
+                                        checked = clock.clockFont == key,
+                                        onCheckedChange = {
+                                            if (clock.clockFont != key) {
+                                                viewModel.patchDeviceSettings(
+                                                    PlinthPatchSettingsRequest(
+                                                        clock = PlinthPatchClockSettings(clockFont = key)
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        colors = ToggleButtonDefaults.colors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsToggleRow(
+                            title = "Apply clock font to day & date",
+                            subtitle = "Also use the selected clock font for day of week and date",
+                            checked = clock.applyFontToDate,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        clock = PlinthPatchClockSettings(applyFontToDate = checked)
+                                    )
+                                )
+                            }
+                        )
 
                         SteppedPercentSlider(
                             label = "Desk brightness",

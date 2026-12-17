@@ -787,6 +787,13 @@ class PlinthApiClient(
             if (clock.accentColor != null && clock.accentColor.lowercase(Locale.US) !in VALID_ACCENTS) {
                 return PlinthResult.ApiError(400, "validation_error", "'clock.accentColor' must be teal, amber, blue_grey, or red")
             }
+            if (clock.clockFont != null && clock.clockFont.trim().lowercase(Locale.US) !in VALID_CLOCK_FONTS) {
+                return PlinthResult.ApiError(
+                    400,
+                    "validation_error",
+                    "'clock.clockFont' must be default, barlow_condensed, roboto_mono, rubik, roboto_slab, space_grotesk, or inter"
+                )
+            }
             if (clock.deskBrightness != null && clock.deskBrightness !in 1..100) {
                 return PlinthResult.ApiError(400, "validation_error", "'clock.deskBrightness' must be 1..100")
             }
@@ -948,6 +955,15 @@ class PlinthApiClient(
         private const val MAX_LABEL_LENGTH = 80
         private val VALID_MEDIA_ACTIONS = setOf("play", "pause", "toggle", "previous", "next", "seek")
         private val VALID_ACCENTS = setOf("teal", "amber", "blue_grey", "red")
+        private val VALID_CLOCK_FONTS = setOf(
+            "default",
+            "barlow_condensed",
+            "roboto_mono",
+            "rubik",
+            "roboto_slab",
+            "space_grotesk",
+            "inter"
+        )
         private val VALID_LOOKAHEADS = setOf("7", "14", "30", "60", "month_end")
         private val VALID_SYNC_INTERVALS = setOf(0, 30, 60, 180)
         private val VALID_NON_ROOT = setOf("black_screen", "display_sleep")

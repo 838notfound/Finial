@@ -559,6 +559,8 @@ class PlinthApiClientTest {
                 "use24Hour": true,
                 "showSeconds": true,
                 "accentColor": "amber",
+                "clockFont": "space_grotesk",
+                "applyFontToDate": true,
                 "burnInShift": false,
                 "deskBrightness": 72
               },
@@ -624,6 +626,8 @@ class PlinthApiClientTest {
         val settings = (getRes as PlinthResult.Success).data
         assertTrue(settings.clock.use24Hour)
         assertEquals("amber", settings.clock.accentColor)
+        assertEquals("space_grotesk", settings.clock.clockFont)
+        assertTrue(settings.clock.applyFontToDate)
         assertEquals(72, settings.clock.deskBrightness)
         assertEquals("month_end", settings.calendar.lookahead)
         assertEquals(180, settings.calendar.syncIntervalMinutes)
@@ -638,12 +642,15 @@ class PlinthApiClientTest {
             endpoint = endpoint,
             pin = "1234",
             request = PlinthPatchSettingsRequest(
+                clock = PlinthPatchClockSettings(clockFont = "roboto_mono", applyFontToDate = true),
                 webServer = PlinthPatchWebServerSettings(preferredPort = 9000, includePin = false)
             )
         )
         val patchNoPin = server.takeRequest()
         assertEquals("PATCH", patchNoPin.method)
         val patchNoPinBody = patchNoPin.body.readUtf8()
+        assertTrue(patchNoPinBody.contains(""""clockFont":"roboto_mono""""))
+        assertTrue(patchNoPinBody.contains(""""applyFontToDate":true"""))
         assertTrue(patchNoPinBody.contains(""""preferredPort":9000"""))
         assertFalse(patchNoPinBody.contains(""""pin""""))
 
@@ -672,6 +679,12 @@ class PlinthApiClientTest {
             PlinthPatchSettingsRequest(clock = PlinthPatchClockSettings(accentColor = "neon_pink"))
         )
         assertTrue(invalidAccent is PlinthResult.ApiError)
+
+        val invalidClockFont = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(clock = PlinthPatchClockSettings(clockFont = "comic_sans"))
+        )
+        assertTrue(invalidClockFont is PlinthResult.ApiError)
 
         val invalidSnooze = client.patchSettings(
             endpoint, null,

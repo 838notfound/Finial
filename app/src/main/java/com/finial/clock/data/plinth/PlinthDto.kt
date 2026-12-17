@@ -23,6 +23,7 @@ import com.finial.clock.domain.PlinthSoundOption
 import com.finial.clock.domain.PlinthSoundsResponse
 import com.finial.clock.domain.PlinthStatus
 import com.finial.clock.domain.PlinthStatusMedia
+import java.util.Locale
 import com.finial.clock.domain.PlinthStorageStatus
 import com.finial.clock.domain.PlinthWebServerSettings
 import kotlinx.serialization.Serializable
@@ -292,6 +293,8 @@ data class PlinthClockSettingsDto(
     val use24Hour: Boolean = false,
     val showSeconds: Boolean = false,
     val accentColor: String = "teal",
+    val clockFont: String = "default",
+    val applyFontToDate: Boolean = false,
     val burnInShift: Boolean = true,
     val deskBrightness: Int = 50
 ) {
@@ -299,6 +302,8 @@ data class PlinthClockSettingsDto(
         use24Hour = use24Hour,
         showSeconds = showSeconds,
         accentColor = accentColor,
+        clockFont = clockFont.trim().lowercase(Locale.US).ifBlank { "default" },
+        applyFontToDate = applyFontToDate,
         burnInShift = burnInShift,
         deskBrightness = deskBrightness.coerceIn(1, 100)
     )
@@ -430,6 +435,8 @@ data class PlinthPatchClockSettings(
     val use24Hour: Boolean? = null,
     val showSeconds: Boolean? = null,
     val accentColor: String? = null,
+    val clockFont: String? = null,
+    val applyFontToDate: Boolean? = null,
     val burnInShift: Boolean? = null,
     val deskBrightness: Int? = null
 )

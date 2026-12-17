@@ -136,6 +136,8 @@ data class PlinthClockSettings(
     val use24Hour: Boolean = false,
     val showSeconds: Boolean = false,
     val accentColor: String = "teal",
+    val clockFont: String = "default",
+    val applyFontToDate: Boolean = false,
     val burnInShift: Boolean = true,
     val deskBrightness: Int = 50
 )
