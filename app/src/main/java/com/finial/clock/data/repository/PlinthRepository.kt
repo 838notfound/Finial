@@ -15,6 +15,7 @@ import com.finial.clock.data.plinth.PlinthResult
 import com.finial.clock.data.plinth.PlinthUpdateAlarmRequest
 import com.finial.clock.data.prefs.FinialPreferencesDataStore
 import com.finial.clock.domain.PlinthAlarm
+import com.finial.clock.domain.PlinthAmbientLightReading
 import com.finial.clock.domain.PlinthCalendarAuthCompleteResponse
 import com.finial.clock.domain.PlinthCalendarAuthStart
 import com.finial.clock.domain.PlinthCalendarStatus
@@ -62,6 +63,9 @@ class PlinthRepository(
 
     private val _deviceSettingsFlow = MutableStateFlow<PlinthDeviceSettings?>(null)
     val deviceSettingsFlow: StateFlow<PlinthDeviceSettings?> = _deviceSettingsFlow.asStateFlow()
+
+    private val _ambientLightFlow = MutableStateFlow<PlinthAmbientLightReading?>(null)
+    val ambientLightFlow: StateFlow<PlinthAmbientLightReading?> = _ambientLightFlow.asStateFlow()
 
     private val _calendarStatusFlow = MutableStateFlow<PlinthCalendarStatus?>(null)
     val calendarStatusFlow: StateFlow<PlinthCalendarStatus?> = _calendarStatusFlow.asStateFlow()
@@ -126,6 +130,7 @@ class PlinthRepository(
         prefs.clearEndpoint()
         _mediaStateFlow.value = null
         _deviceSettingsFlow.value = null
+        _ambientLightFlow.value = null
         _calendarStatusFlow.value = null
         _soundsFlow.value = null
     }
@@ -323,6 +328,16 @@ class PlinthRepository(
     suspend fun testRootBacklight(): PlinthResult<PlinthRootTestResult> {
         return executeWithEndpointFallback { endpoint, pin ->
             apiClient.testRootBacklight(endpoint, pin)
+        }
+    }
+
+    suspend fun refreshAmbientLight(): PlinthResult<PlinthAmbientLightReading> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.getAmbientLight(endpoint, pin)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _ambientLightFlow.value = res.data
+            }
         }
     }
 

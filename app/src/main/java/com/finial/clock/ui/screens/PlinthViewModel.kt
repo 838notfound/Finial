@@ -14,6 +14,7 @@ import com.finial.clock.data.plinth.PlinthUpdateAlarmRequest
 import com.finial.clock.domain.AppSettings
 import com.finial.clock.domain.DaysMask
 import com.finial.clock.domain.PlinthAlarm
+import com.finial.clock.domain.PlinthAmbientLightReading
 import com.finial.clock.domain.PlinthCalendarAuthStart
 import com.finial.clock.domain.PlinthCalendarStatus
 import com.finial.clock.domain.PlinthDeviceSettings
@@ -48,6 +49,8 @@ data class PlinthUiState(
     val alarms: List<PlinthAlarm> = emptyList(),
     val media: PlinthMediaState? = null,
     val deviceSettings: PlinthDeviceSettings? = null,
+    val ambientLight: PlinthAmbientLightReading? = null,
+    val isAmbientLightLoading: Boolean = false,
     val calendarStatus: PlinthCalendarStatus? = null,
     val sounds: PlinthSoundsResponse? = null,
     val calendarAuthSession: PlinthCalendarAuthStart? = null,
@@ -111,6 +114,8 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
 
     private data class RemoteExtrasSnapshot(
         val deviceSettings: PlinthDeviceSettings? = null,
+        val ambientLight: PlinthAmbientLightReading? = null,
+        val isAmbientLightLoading: Boolean = false,
         val calendarStatus: PlinthCalendarStatus? = null,
         val sounds: PlinthSoundsResponse? = null,
         val authSession: PlinthCalendarAuthStart? = null,
@@ -131,9 +136,11 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
     private val authSessionFlow = MutableStateFlow<PlinthCalendarAuthStart?>(null)
     private val rootProbeFlow = MutableStateFlow<PlinthRootProbeResult?>(null)
     private val rootTestFlow = MutableStateFlow<PlinthRootTestResult?>(null)
+    private val isAmbientLightLoadingFlow = MutableStateFlow(false)
 
     private var discoveryJob: Job? = null
     private var pollingJob: Job? = null
+    private var ambientLightJob: Job? = null
     private var pendingRetryAction: (suspend () -> PlinthResult<*>)? = null
 
     private val coreSnapshotFlow = combine(
@@ -147,13 +154,19 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private val remoteExtrasFlow = combine(
-        plinthRepo.deviceSettingsFlow,
+        combine(
+            plinthRepo.deviceSettingsFlow,
+            plinthRepo.ambientLightFlow,
+            isAmbientLightLoadingFlow
+        ) { devSettings, light, lightLoading -> Triple(devSettings, light, lightLoading) },
         plinthRepo.calendarStatusFlow,
         plinthRepo.soundsFlow,
         combine(authSessionFlow, rootProbeFlow, rootTestFlow) { a, p, t -> Triple(a, p, t) }
-    ) { devSettings, calStatus, sounds, (auth, probe, test) ->
+    ) { (devSettings, light, lightLoading), calStatus, sounds, (auth, probe, test) ->
         RemoteExtrasSnapshot(
             deviceSettings = devSettings,
+            ambientLight = light,
+            isAmbientLightLoading = lightLoading,
             calendarStatus = calStatus,
             sounds = sounds,
             authSession = auth,
@@ -175,6 +188,8 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
             alarms = core.alarms,
             media = core.media,
             deviceSettings = extras.deviceSettings,
+            ambientLight = extras.ambientLight,
+            isAmbientLightLoading = extras.isAmbientLightLoading,
             calendarStatus = extras.calendarStatus,
             sounds = extras.sounds,
             calendarAuthSession = extras.authSession,
@@ -652,6 +667,44 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
     fun refreshDeviceSettings() {
         viewModelScope.launch {
             executeSync { plinthRepo.refreshDeviceSettings() }
+        }
+    }
+
+    fun refreshAmbientLight(silent: Boolean = false) {
+        if (ambientLightJob?.isActive == true) return
+        ambientLightJob = viewModelScope.launch {
+            if (!silent) {
+                isAmbientLightLoadingFlow.value = true
+            }
+            try {
+                when (val res = plinthRepo.refreshAmbientLight()) {
+                    is PlinthResult.Success -> Unit
+                    is PlinthResult.AuthRequired -> {
+                        if (!silent) {
+                            transientFlow.value = transientFlow.value.copy(
+                                showPinDialog = true,
+                                pinError = "Enter your Plinth PIN to read room light level"
+                            )
+                        }
+                    }
+                    is PlinthResult.ApiError -> {
+                        if (!silent) {
+                            transientFlow.value = transientFlow.value.copy(
+                                feedbackMessage = res.message
+                            )
+                        }
+                    }
+                    is PlinthResult.NetworkError -> {
+                        if (!silent) {
+                            transientFlow.value = transientFlow.value.copy(
+                                feedbackMessage = res.message
+                            )
+                        }
+                    }
+                }
+            } finally {
+                isAmbientLightLoadingFlow.value = false
+            }
         }
     }
 

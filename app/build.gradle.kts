@@ -31,8 +31,8 @@ android {
         applicationId = "com.finial.clock"
         minSdk = 28
         targetSdk = 36
-        versionCode = 5
-        versionName = "v1.1.2"
+        versionCode = 6
+        versionName = "v1.1.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

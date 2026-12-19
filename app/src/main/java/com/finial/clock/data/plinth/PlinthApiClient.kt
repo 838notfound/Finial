@@ -2,6 +2,7 @@ package com.finial.clock.data.plinth
 
 import com.finial.clock.domain.DaysMask
 import com.finial.clock.domain.PlinthAlarm
+import com.finial.clock.domain.PlinthAmbientLightReading
 import com.finial.clock.domain.PlinthCalendarAuthCompleteResponse
 import com.finial.clock.domain.PlinthCalendarAuthStart
 import com.finial.clock.domain.PlinthCalendarStatus
@@ -475,6 +476,20 @@ class PlinthApiClient(
         json.decodeFromString<PlinthRootTestDto>(raw).toDomain()
     }
 
+    suspend fun getAmbientLight(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthAmbientLightReading> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/ambient/light",
+        method = "GET",
+        bodyJson = null,
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthAmbientLightReadingDto>(raw).toDomain()
+    }
+
     // --- Alarm Sounds & Storage Upload API (§8B) ---
 
     suspend fun getSounds(
@@ -824,6 +839,20 @@ class PlinthApiClient(
             }
             if (amb.nonRootBehavior != null && amb.nonRootBehavior !in VALID_NON_ROOT) {
                 return PlinthResult.ApiError(400, "validation_error", "'ambient.nonRootBehavior' must be black_screen or display_sleep")
+            }
+        }
+        req.lightBlackout?.let { lb ->
+            if (lb.turnOffLux != null && lb.turnOffLux !in 0..2000) {
+                return PlinthResult.ApiError(400, "validation_error", "'lightBlackout.turnOffLux' must be 0..2000")
+            }
+            if (lb.turnOnLux != null && lb.turnOnLux !in 0..5000) {
+                return PlinthResult.ApiError(400, "validation_error", "'lightBlackout.turnOnLux' must be 0..5000")
+            }
+            if (lb.turnOffLux != null && lb.turnOnLux != null && lb.turnOnLux < lb.turnOffLux) {
+                return PlinthResult.ApiError(400, "validation_error", "'lightBlackout.turnOnLux' must be >= 'turnOffLux'")
+            }
+            if (lb.debounceSeconds != null && lb.debounceSeconds !in 1..30) {
+                return PlinthResult.ApiError(400, "validation_error", "'lightBlackout.debounceSeconds' must be 1..30")
             }
         }
         req.alarms?.let { alarms ->

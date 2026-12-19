@@ -585,6 +585,13 @@ class PlinthApiClientTest {
                 "wakeBrightness": 20,
                 "nonRootBehavior": "display_sleep"
               },
+              "lightBlackout": {
+                "enabled": true,
+                "turnOffLux": 4,
+                "turnOnLux": 18,
+                "debounceSeconds": 5,
+                "sensorAvailable": true
+              },
               "root": {
                 "enabled": true,
                 "sysfsPathOverride": "/sys/class/backlight/panel0/brightness",
@@ -632,6 +639,11 @@ class PlinthApiClientTest {
         assertEquals("month_end", settings.calendar.lookahead)
         assertEquals(180, settings.calendar.syncIntervalMinutes)
         assertEquals(31, settings.ambient.daysMask)
+        assertTrue(settings.lightBlackout.enabled)
+        assertEquals(4, settings.lightBlackout.turnOffLux)
+        assertEquals(18, settings.lightBlackout.turnOnLux)
+        assertEquals(5, settings.lightBlackout.debounceSeconds)
+        assertTrue(settings.lightBlackout.sensorAvailable)
         assertEquals(4095, settings.root.maxBrightness)
         assertEquals(15, settings.alarms.defaultSnoozeMinutes)
         assertTrue(settings.webServer.pinSet)
@@ -643,6 +655,12 @@ class PlinthApiClientTest {
             pin = "1234",
             request = PlinthPatchSettingsRequest(
                 clock = PlinthPatchClockSettings(clockFont = "roboto_mono", applyFontToDate = true),
+                lightBlackout = PlinthPatchLightBlackoutSettings(
+                    enabled = true,
+                    turnOffLux = 6,
+                    turnOnLux = 20,
+                    debounceSeconds = 4
+                ),
                 webServer = PlinthPatchWebServerSettings(preferredPort = 9000, includePin = false)
             )
         )
@@ -651,6 +669,9 @@ class PlinthApiClientTest {
         val patchNoPinBody = patchNoPin.body.readUtf8()
         assertTrue(patchNoPinBody.contains(""""clockFont":"roboto_mono""""))
         assertTrue(patchNoPinBody.contains(""""applyFontToDate":true"""))
+        assertTrue(patchNoPinBody.contains(""""turnOffLux":6"""))
+        assertTrue(patchNoPinBody.contains(""""turnOnLux":20"""))
+        assertTrue(patchNoPinBody.contains(""""debounceSeconds":4"""))
         assertTrue(patchNoPinBody.contains(""""preferredPort":9000"""))
         assertFalse(patchNoPinBody.contains(""""pin""""))
 
@@ -686,6 +707,32 @@ class PlinthApiClientTest {
         )
         assertTrue(invalidClockFont is PlinthResult.ApiError)
 
+        val invalidLightOff = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(lightBlackout = PlinthPatchLightBlackoutSettings(turnOffLux = 2001))
+        )
+        assertTrue(invalidLightOff is PlinthResult.ApiError)
+
+        val invalidLightOn = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(lightBlackout = PlinthPatchLightBlackoutSettings(turnOnLux = 5001))
+        )
+        assertTrue(invalidLightOn is PlinthResult.ApiError)
+
+        val invalidLightHysteresis = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(
+                lightBlackout = PlinthPatchLightBlackoutSettings(turnOffLux = 20, turnOnLux = 10)
+            )
+        )
+        assertTrue(invalidLightHysteresis is PlinthResult.ApiError)
+
+        val invalidLightDebounce = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(lightBlackout = PlinthPatchLightBlackoutSettings(debounceSeconds = 0))
+        )
+        assertTrue(invalidLightDebounce is PlinthResult.ApiError)
+
         val invalidSnooze = client.patchSettings(
             endpoint, null,
             PlinthPatchSettingsRequest(alarms = PlinthPatchAlarmDefaultsSettings(defaultSnoozeMinutes = 7))
@@ -697,6 +744,48 @@ class PlinthApiClientTest {
             PlinthPatchSettingsRequest(webServer = PlinthPatchWebServerSettings(preferredPort = 80))
         )
         assertTrue(invalidPort is PlinthResult.ApiError)
+    }
+
+    @Test
+    fun `ambient light endpoint parses live reading and dark state`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "sensorAvailable": true,
+                  "sensorName": "TCS3720 Light",
+                  "maxRange": 65535.0,
+                  "lux": 3.2,
+                  "description": "Near dark",
+                  "timestampMillis": 1734592000000,
+                  "ageMillis": 120,
+                  "lightBlackoutEnabled": true,
+                  "turnOffLux": 5,
+                  "turnOnLux": 15,
+                  "debounceSeconds": 3,
+                  "isDark": true
+                }
+                """.trimIndent()
+            )
+        )
+        val res = client.getAmbientLight(endpoint, pin = "1234")
+        assertTrue(res is PlinthResult.Success)
+        val reading = (res as PlinthResult.Success).data
+        assertTrue(reading.sensorAvailable)
+        assertEquals("TCS3720 Light", reading.sensorName)
+        assertEquals(65535.0, reading.maxRange, 0.01)
+        assertEquals(3.2, reading.lux ?: -1.0, 0.01)
+        assertEquals("Near dark", reading.description)
+        assertEquals(120L, reading.ageMillis)
+        assertTrue(reading.lightBlackoutEnabled)
+        assertEquals(5, reading.turnOffLux)
+        assertEquals(15, reading.turnOnLux)
+        assertEquals(3, reading.debounceSeconds)
+        assertTrue(reading.isDark)
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/api/v1/ambient/light", req.path)
+        assertEquals("1234", req.getHeader("X-Plinth-Pin"))
     }
 
     @Test

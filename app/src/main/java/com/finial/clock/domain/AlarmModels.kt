@@ -168,6 +168,31 @@ data class PlinthAmbientSettings(
 )
 
 @Immutable
+data class PlinthLightBlackoutSettings(
+    val enabled: Boolean = false,
+    val turnOffLux: Int = 5,
+    val turnOnLux: Int = 15,
+    val debounceSeconds: Int = 3,
+    val sensorAvailable: Boolean = true
+)
+
+@Immutable
+data class PlinthAmbientLightReading(
+    val sensorAvailable: Boolean = false,
+    val sensorName: String = "",
+    val maxRange: Double = 0.0,
+    val lux: Double? = null,
+    val description: String = "",
+    val timestampMillis: Long = 0L,
+    val ageMillis: Long? = null,
+    val lightBlackoutEnabled: Boolean = false,
+    val turnOffLux: Int = 5,
+    val turnOnLux: Int = 15,
+    val debounceSeconds: Int = 3,
+    val isDark: Boolean = false
+)
+
+@Immutable
 data class PlinthRootSettings(
     val enabled: Boolean = false,
     val sysfsPathOverride: String = "",
@@ -200,6 +225,7 @@ data class PlinthDeviceSettings(
     val clock: PlinthClockSettings = PlinthClockSettings(),
     val calendar: PlinthCalendarSettings = PlinthCalendarSettings(),
     val ambient: PlinthAmbientSettings = PlinthAmbientSettings(),
+    val lightBlackout: PlinthLightBlackoutSettings = PlinthLightBlackoutSettings(),
     val root: PlinthRootSettings = PlinthRootSettings(),
     val alarms: PlinthAlarmDefaultsSettings = PlinthAlarmDefaultsSettings(),
     val webServer: PlinthWebServerSettings = PlinthWebServerSettings(),

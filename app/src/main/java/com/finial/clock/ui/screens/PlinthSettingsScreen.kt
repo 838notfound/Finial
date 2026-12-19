@@ -1,7 +1,10 @@
 package com.finial.clock.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.Folder
@@ -76,6 +80,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -85,10 +93,16 @@ import androidx.compose.ui.unit.dp
 import com.finial.clock.data.plinth.PlinthPatchAlarmDefaultsSettings
 import com.finial.clock.data.plinth.PlinthPatchAmbientSettings
 import com.finial.clock.data.plinth.PlinthPatchClockSettings
+import com.finial.clock.data.plinth.PlinthPatchLightBlackoutSettings
 import com.finial.clock.data.plinth.PlinthPatchRootSettings
 import com.finial.clock.data.plinth.PlinthPatchSettingsRequest
 import com.finial.clock.data.plinth.PlinthPatchWebServerSettings
+import com.finial.clock.domain.AmbientLightScale
 import com.finial.clock.domain.DaysMask
+import com.finial.clock.domain.PlinthAmbientLightReading
+import com.finial.clock.domain.PlinthLightBlackoutSettings
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import com.finial.clock.ui.components.WeekdaySelector
 import com.finial.clock.ui.components.formatHourMinuteParts
 import com.finial.clock.ui.theme.tabular
@@ -128,10 +142,23 @@ fun PlinthSettingsScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var showSysfsDialog by remember { mutableStateOf(false) }
     var showDisableServerConfirm by remember { mutableStateOf(false) }
+    var liveLightWatchEnabled by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.endpoint?.key) {
         if (uiState.endpoint != null) {
             viewModel.refreshDeviceSettings()
+            viewModel.refreshAmbientLight(silent = true)
+        } else {
+            liveLightWatchEnabled = false
+        }
+    }
+
+    LaunchedEffect(liveLightWatchEnabled, uiState.endpoint?.key) {
+        if (liveLightWatchEnabled && uiState.endpoint != null) {
+            while (isActive) {
+                viewModel.refreshAmbientLight(silent = true)
+                delay(1_500L)
+            }
         }
     }
 
@@ -194,7 +221,10 @@ fun PlinthSettingsScreen(
                 actions = {
                     if (endpoint != null) {
                         IconButton(
-                            onClick = { viewModel.refreshDeviceSettings() },
+                            onClick = {
+                                viewModel.refreshDeviceSettings()
+                                viewModel.refreshAmbientLight(silent = true)
+                            },
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
@@ -246,7 +276,10 @@ fun PlinthSettingsScreen(
 
         PullToRefreshBox(
             isRefreshing = uiState.isSyncing,
-            onRefresh = { viewModel.refreshDeviceSettings() },
+            onRefresh = {
+                viewModel.refreshDeviceSettings()
+                viewModel.refreshAmbientLight(silent = true)
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -311,6 +344,7 @@ fun PlinthSettingsScreen(
 
                 val clock = deviceSettings.clock
                 val ambient = deviceSettings.ambient
+                val lightBlackout = deviceSettings.lightBlackout
                 val alarms = deviceSettings.alarms
                 val webServer = deviceSettings.webServer
                 val root = deviceSettings.root
@@ -648,6 +682,31 @@ fun PlinthSettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                item(key = "plinth_light_blackout") {
+                    PlinthSectionCard(
+                        title = "Auto light blackout",
+                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                    ) {
+                        LightBlackoutSectionContent(
+                            settings = lightBlackout,
+                            reading = uiState.ambientLight,
+                            isReadingLoading = uiState.isAmbientLightLoading,
+                            isLiveWatchEnabled = liveLightWatchEnabled,
+                            onToggleLiveWatch = { enabled ->
+                                liveLightWatchEnabled = enabled
+                            },
+                            onCheckLightNow = {
+                                viewModel.refreshAmbientLight(silent = false)
+                            },
+                            onPatchLightBlackout = { patch ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(lightBlackout = patch)
+                                )
+                            }
+                        )
                     }
                 }
 
@@ -1168,18 +1227,23 @@ private fun SettingsToggleRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .heightIn(min = 56.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -1189,6 +1253,7 @@ private fun SettingsToggleRow(
         Spacer(modifier = Modifier.width(12.dp))
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange
         )
     }
@@ -1499,6 +1564,475 @@ private fun SysfsOverrideDialog(
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
             }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun LightBlackoutSectionContent(
+    settings: PlinthLightBlackoutSettings,
+    reading: PlinthAmbientLightReading?,
+    isReadingLoading: Boolean,
+    isLiveWatchEnabled: Boolean,
+    onToggleLiveWatch: (Boolean) -> Unit,
+    onCheckLightNow: () -> Unit,
+    onPatchLightBlackout: (PlinthPatchLightBlackoutSettings) -> Unit
+) {
+    val sensorAvailable = reading?.sensorAvailable ?: settings.sensorAvailable
+    val sampledLux = if (sensorAvailable) reading?.lux else null
+    val maxIdx = AmbientLightScale.maxSliderIndex.toFloat()
+
+    var isDraggingOff by remember { mutableStateOf(false) }
+    var isDraggingOn by remember { mutableStateOf(false) }
+    var draftOffIdx by remember { mutableStateOf(AmbientLightScale.luxToSliderIndex(settings.turnOffLux)) }
+    var draftOnIdx by remember {
+        mutableStateOf(AmbientLightScale.luxToSliderIndex(maxOf(settings.turnOffLux, settings.turnOnLux)))
+    }
+
+    LaunchedEffect(settings.turnOffLux, settings.turnOnLux, isDraggingOff, isDraggingOn) {
+        if (!isDraggingOff && !isDraggingOn) {
+            draftOffIdx = AmbientLightScale.luxToSliderIndex(settings.turnOffLux)
+            draftOnIdx = AmbientLightScale.luxToSliderIndex(maxOf(settings.turnOffLux, settings.turnOnLux))
+        }
+    }
+
+    val offSliderState = remember { SliderState(value = draftOffIdx / maxIdx) }
+    val onSliderState = remember { SliderState(value = draftOnIdx / maxIdx) }
+
+    LaunchedEffect(draftOffIdx, isDraggingOff) {
+        if (!isDraggingOff) {
+            offSliderState.value = (draftOffIdx / maxIdx).coerceIn(0f, 1f)
+        }
+    }
+    LaunchedEffect(draftOnIdx, isDraggingOn) {
+        if (!isDraggingOn) {
+            onSliderState.value = (draftOnIdx / maxIdx).coerceIn(0f, 1f)
+        }
+    }
+
+    val displayedOffLux = if (isDraggingOff || isDraggingOn) {
+        AmbientLightScale.sliderIndexToLux(draftOffIdx)
+    } else {
+        settings.turnOffLux
+    }
+    val displayedOnLux = if (isDraggingOff || isDraggingOn) {
+        if (settings.turnOnLux > AmbientLightScale.LUX_STEPS.last() && !isDraggingOn) {
+            maxOf(settings.turnOnLux, displayedOffLux)
+        } else {
+            maxOf(AmbientLightScale.sliderIndexToLux(draftOnIdx), displayedOffLux)
+        }
+    } else {
+        maxOf(settings.turnOnLux, settings.turnOffLux)
+    }
+
+    val targetLuxFraction = if (sampledLux != null) AmbientLightScale.luxToFraction(sampledLux) else 0f
+    val animatedLuxFraction = animateFloatAsState(
+        targetValue = targetLuxFraction,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "ambientLuxFill"
+    )
+    val offMarkerFraction = AmbientLightScale.luxToFraction(displayedOffLux.toDouble())
+    val onMarkerFraction = AmbientLightScale.luxToFraction(displayedOnLux.toDouble())
+
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val fillColor = MaterialTheme.colorScheme.primary
+    val offMarkerColor = MaterialTheme.colorScheme.error
+    val onMarkerColor = MaterialTheme.colorScheme.onSurface
+
+    SettingsToggleRow(
+        title = "Auto blackout by room light",
+        subtitle = if (sensorAvailable) {
+            "Turn display off in darkness and restore when light returns"
+        } else {
+            "No ambient light sensor detected on this Plinth device"
+        },
+        checked = settings.enabled,
+        enabled = sensorAvailable,
+        onCheckedChange = { checked ->
+            onPatchLightBlackout(PlinthPatchLightBlackoutSettings(enabled = checked))
+        }
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BrightnessAuto,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Live room light reading",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (isReadingLoading) {
+                    LoadingIndicator(modifier = Modifier.size(20.dp))
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (!sensorAvailable) "N/A" else AmbientLightScale.formatLux(sampledLux),
+                    style = MaterialTheme.typography.headlineSmallEmphasized.tabular(),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val descriptionText = when {
+                    !sensorAvailable -> "No ambient light sensor detected"
+                    reading == null -> "Tap Check now to read Plinth's light sensor"
+                    sampledLux == null -> reading.description.ifBlank { "Waiting for sensor reading" }
+                    reading.isDark -> "${reading.description.ifBlank { "Dark room" }} · Display dark state"
+                    else -> reading.description.ifBlank { "Room light sampled" }
+                }
+                Text(
+                    text = descriptionText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Capsule light meter rendered in draw phase with M3 color roles only
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(12.dp)
+                    .drawBehind {
+                        val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                        drawRoundRect(
+                            color = trackColor,
+                            size = size,
+                            cornerRadius = corner
+                        )
+                        val fillWidth = (size.width * animatedLuxFraction.value).coerceIn(0f, size.width)
+                        if (fillWidth > 0f) {
+                            drawRoundRect(
+                                color = fillColor,
+                                size = Size(fillWidth, size.height),
+                                cornerRadius = corner
+                            )
+                        }
+                        val markerWidth = 2.5.dp.toPx()
+                        val offX = (size.width * offMarkerFraction - markerWidth / 2f)
+                            .coerceIn(0f, (size.width - markerWidth).coerceAtLeast(0f))
+                        drawRect(
+                            color = offMarkerColor,
+                            topLeft = Offset(offX, 0f),
+                            size = Size(markerWidth, size.height)
+                        )
+                        val onX = (size.width * onMarkerFraction - markerWidth / 2f)
+                            .coerceIn(0f, (size.width - markerWidth).coerceAtLeast(0f))
+                        drawRect(
+                            color = onMarkerColor,
+                            topLeft = Offset(onX, 0f),
+                            size = Size(markerWidth, size.height)
+                        )
+                    }
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                reading?.sensorName?.takeIf { it.isNotBlank() }?.let { sensor ->
+                    Text(
+                        text = sensor,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .drawBehind { drawCircle(color = offMarkerColor) }
+                    )
+                    Text(
+                        text = "Off",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .drawBehind { drawCircle(color = onMarkerColor) }
+                    )
+                    Text(
+                        text = "On",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCheckLightNow,
+                    enabled = !isReadingLoading,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = if (isReadingLoading) "Checking..." else "Check now",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                ToggleButton(
+                    checked = isLiveWatchEnabled,
+                    onCheckedChange = onToggleLiveWatch,
+                    enabled = sensorAvailable,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ToggleButtonDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                ) {
+                    Text(
+                        text = if (isLiveWatchEnabled) "Live watch: On" else "Live watch: Off",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+
+    // Turn off below slider with hysteresis coupling
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Turn off below", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "$displayedOffLux lx",
+                    style = MaterialTheme.typography.titleSmallEmphasized.tabular(),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            TextButton(
+                onClick = {
+                    val lux = sampledLux ?: return@TextButton
+                    val nextOffIdx = AmbientLightScale.luxToSliderIndex(lux)
+                    val nextOff = AmbientLightScale.sliderIndexToLux(nextOffIdx)
+                    val nextOn = maxOf(settings.turnOnLux, nextOff)
+                    draftOffIdx = nextOffIdx
+                    draftOnIdx = AmbientLightScale.luxToSliderIndex(nextOn)
+                    onPatchLightBlackout(
+                        PlinthPatchLightBlackoutSettings(
+                            turnOffLux = nextOff,
+                            turnOnLux = nextOn
+                        )
+                    )
+                },
+                enabled = sampledLux != null,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Use current")
+            }
+        }
+        val offInteraction = remember { MutableInteractionSource() }
+        Slider(
+            state = offSliderState,
+            enabled = sensorAvailable,
+            onValueChange = { fraction ->
+                isDraggingOff = true
+                val idx = (fraction * maxIdx).roundToInt().coerceIn(0, AmbientLightScale.maxSliderIndex)
+                offSliderState.value = idx / maxIdx
+                draftOffIdx = idx
+                if (settings.turnOnLux <= AmbientLightScale.LUX_STEPS.last() && draftOnIdx < idx) {
+                    draftOnIdx = idx
+                    onSliderState.value = idx / maxIdx
+                }
+            },
+            onValueChangeFinished = {
+                val nextOff = AmbientLightScale.sliderIndexToLux(draftOffIdx)
+                val nextOn = maxOf(settings.turnOnLux, nextOff)
+                isDraggingOff = false
+                if (nextOff != settings.turnOffLux || nextOn != settings.turnOnLux) {
+                    onPatchLightBlackout(
+                        PlinthPatchLightBlackoutSettings(
+                            turnOffLux = nextOff,
+                            turnOnLux = nextOn
+                        )
+                    )
+                }
+            },
+            interactionSource = offInteraction,
+            modifier = Modifier.fillMaxWidth(),
+            thumb = {
+                SliderDefaults.Thumb(
+                    interactionSource = offInteraction,
+                    enabled = sensorAvailable,
+                    modifier = Modifier.height(28.dp)
+                )
+            },
+            track = { state ->
+                LinearWavyProgressIndicator(
+                    progress = { state.coercedValueAsFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    color = if (sensorAvailable) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    amplitude = { 0f }
+                )
+            }
+        )
+    }
+
+    // Turn on above slider with hysteresis coupling
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Turn on above", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "$displayedOnLux lx",
+                    style = MaterialTheme.typography.titleSmallEmphasized.tabular(),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            TextButton(
+                onClick = {
+                    val lux = sampledLux ?: return@TextButton
+                    val nextOnIdx = AmbientLightScale.luxToSliderIndex(lux)
+                    val nextOn = AmbientLightScale.sliderIndexToLux(nextOnIdx)
+                    val nextOff = minOf(settings.turnOffLux, nextOn)
+                    draftOnIdx = nextOnIdx
+                    draftOffIdx = AmbientLightScale.luxToSliderIndex(nextOff)
+                    onPatchLightBlackout(
+                        PlinthPatchLightBlackoutSettings(
+                            turnOffLux = nextOff,
+                            turnOnLux = nextOn
+                        )
+                    )
+                },
+                enabled = sampledLux != null,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Use current")
+            }
+        }
+        val onInteraction = remember { MutableInteractionSource() }
+        Slider(
+            state = onSliderState,
+            enabled = sensorAvailable,
+            onValueChange = { fraction ->
+                isDraggingOn = true
+                val idx = (fraction * maxIdx).roundToInt().coerceIn(0, AmbientLightScale.maxSliderIndex)
+                onSliderState.value = idx / maxIdx
+                draftOnIdx = idx
+                if (draftOffIdx > idx) {
+                    draftOffIdx = idx
+                    offSliderState.value = idx / maxIdx
+                }
+            },
+            onValueChangeFinished = {
+                val nextOn = AmbientLightScale.sliderIndexToLux(draftOnIdx)
+                val nextOff = minOf(settings.turnOffLux, nextOn)
+                isDraggingOn = false
+                if (nextOn != settings.turnOnLux || nextOff != settings.turnOffLux) {
+                    onPatchLightBlackout(
+                        PlinthPatchLightBlackoutSettings(
+                            turnOffLux = nextOff,
+                            turnOnLux = nextOn
+                        )
+                    )
+                }
+            },
+            interactionSource = onInteraction,
+            modifier = Modifier.fillMaxWidth(),
+            thumb = {
+                SliderDefaults.Thumb(
+                    interactionSource = onInteraction,
+                    enabled = sensorAvailable,
+                    modifier = Modifier.height(28.dp)
+                )
+            },
+            track = { state ->
+                LinearWavyProgressIndicator(
+                    progress = { state.coercedValueAsFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    color = if (sensorAvailable) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    amplitude = { 0f }
+                )
+            }
+        )
+    }
+
+    SteppedPercentSlider(
+        label = "Hold delay",
+        currentValue = settings.debounceSeconds,
+        minValue = 1,
+        maxValue = 30,
+        unitSuffix = "s",
+        onCommitValue = { target ->
+            onPatchLightBlackout(PlinthPatchLightBlackoutSettings(debounceSeconds = target))
         }
     )
 }

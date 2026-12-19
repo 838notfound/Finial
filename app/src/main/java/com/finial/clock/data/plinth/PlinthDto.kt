@@ -2,7 +2,9 @@ package com.finial.clock.data.plinth
 
 import com.finial.clock.domain.PlinthAlarm
 import com.finial.clock.domain.PlinthAlarmDefaultsSettings
+import com.finial.clock.domain.PlinthAmbientLightReading
 import com.finial.clock.domain.PlinthAmbientSettings
+import com.finial.clock.domain.PlinthLightBlackoutSettings
 import com.finial.clock.domain.PlinthCalendarAuthCompleteResponse
 import com.finial.clock.domain.PlinthCalendarAuthStart
 import com.finial.clock.domain.PlinthCalendarInfo
@@ -410,10 +412,67 @@ data class PlinthStorageStatusDto(
 }
 
 @Serializable
+data class PlinthLightBlackoutSettingsDto(
+    val enabled: Boolean = false,
+    val turnOffLux: Int = 5,
+    val turnOnLux: Int = 15,
+    val debounceSeconds: Int = 3,
+    val sensorAvailable: Boolean = true
+) {
+    fun toDomain(): PlinthLightBlackoutSettings {
+        val safeOff = turnOffLux.coerceIn(0, 2000)
+        val safeOn = turnOnLux.coerceIn(safeOff, 5000)
+        return PlinthLightBlackoutSettings(
+            enabled = enabled,
+            turnOffLux = safeOff,
+            turnOnLux = safeOn,
+            debounceSeconds = debounceSeconds.coerceIn(1, 30),
+            sensorAvailable = sensorAvailable
+        )
+    }
+}
+
+@Serializable
+data class PlinthAmbientLightReadingDto(
+    val sensorAvailable: Boolean = false,
+    val sensorName: String = "",
+    val maxRange: Double = 0.0,
+    val lux: Double? = null,
+    val description: String = "",
+    val timestampMillis: Long = 0L,
+    val ageMillis: Long? = null,
+    val lightBlackoutEnabled: Boolean = false,
+    val turnOffLux: Int = 5,
+    val turnOnLux: Int = 15,
+    val debounceSeconds: Int = 3,
+    val isDark: Boolean = false
+) {
+    fun toDomain(): PlinthAmbientLightReading {
+        val safeOff = turnOffLux.coerceIn(0, 2000)
+        val safeOn = turnOnLux.coerceIn(safeOff, 5000)
+        return PlinthAmbientLightReading(
+            sensorAvailable = sensorAvailable,
+            sensorName = sensorName,
+            maxRange = maxRange.coerceAtLeast(0.0),
+            lux = lux?.coerceAtLeast(0.0),
+            description = description,
+            timestampMillis = timestampMillis,
+            ageMillis = ageMillis?.coerceAtLeast(0L),
+            lightBlackoutEnabled = lightBlackoutEnabled,
+            turnOffLux = safeOff,
+            turnOnLux = safeOn,
+            debounceSeconds = debounceSeconds.coerceIn(1, 30),
+            isDark = isDark
+        )
+    }
+}
+
+@Serializable
 data class PlinthDeviceSettingsDto(
     val clock: PlinthClockSettingsDto = PlinthClockSettingsDto(),
     val calendar: PlinthCalendarSettingsDto = PlinthCalendarSettingsDto(),
     val ambient: PlinthAmbientSettingsDto = PlinthAmbientSettingsDto(),
+    val lightBlackout: PlinthLightBlackoutSettingsDto = PlinthLightBlackoutSettingsDto(),
     val root: PlinthRootSettingsDto = PlinthRootSettingsDto(),
     val alarms: PlinthAlarmDefaultsSettingsDto = PlinthAlarmDefaultsSettingsDto(),
     val webServer: PlinthWebServerSettingsDto = PlinthWebServerSettingsDto(),
@@ -423,6 +482,7 @@ data class PlinthDeviceSettingsDto(
         clock = clock.toDomain(),
         calendar = calendar.toDomain(),
         ambient = ambient.toDomain(),
+        lightBlackout = lightBlackout.toDomain(),
         root = root.toDomain(),
         alarms = alarms.toDomain(),
         webServer = webServer.toDomain(),
@@ -488,10 +548,19 @@ data class PlinthPatchWebServerSettings(
 )
 
 @Serializable
+data class PlinthPatchLightBlackoutSettings(
+    val enabled: Boolean? = null,
+    val turnOffLux: Int? = null,
+    val turnOnLux: Int? = null,
+    val debounceSeconds: Int? = null
+)
+
+@Serializable
 data class PlinthPatchSettingsRequest(
     val clock: PlinthPatchClockSettings? = null,
     val calendar: PlinthPatchCalendarSettings? = null,
     val ambient: PlinthPatchAmbientSettings? = null,
+    val lightBlackout: PlinthPatchLightBlackoutSettings? = null,
     val root: PlinthPatchRootSettings? = null,
     val alarms: PlinthPatchAlarmDefaultsSettings? = null,
     val webServer: PlinthPatchWebServerSettings? = null
