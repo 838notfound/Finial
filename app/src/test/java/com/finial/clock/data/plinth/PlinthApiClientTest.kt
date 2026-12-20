@@ -600,6 +600,7 @@ class PlinthApiClientTest {
               },
               "alarms": {
                 "defaultSnoozeMinutes": 15,
+                "autoDismissMinutes": 5,
                 "defaultVolumeRamp": false
               },
               "webServer": {
@@ -646,6 +647,7 @@ class PlinthApiClientTest {
         assertTrue(settings.lightBlackout.sensorAvailable)
         assertEquals(4095, settings.root.maxBrightness)
         assertEquals(15, settings.alarms.defaultSnoozeMinutes)
+        assertEquals(5, settings.alarms.autoDismissMinutes)
         assertTrue(settings.webServer.pinSet)
         assertTrue(settings.storage.allFilesGranted)
         assertEquals("/api/v1/settings", server.takeRequest().path)
@@ -661,6 +663,7 @@ class PlinthApiClientTest {
                     turnOnLux = 20,
                     debounceSeconds = 4
                 ),
+                alarms = PlinthPatchAlarmDefaultsSettings(autoDismissMinutes = 0),
                 webServer = PlinthPatchWebServerSettings(preferredPort = 9000, includePin = false)
             )
         )
@@ -672,6 +675,7 @@ class PlinthApiClientTest {
         assertTrue(patchNoPinBody.contains(""""turnOffLux":6"""))
         assertTrue(patchNoPinBody.contains(""""turnOnLux":20"""))
         assertTrue(patchNoPinBody.contains(""""debounceSeconds":4"""))
+        assertTrue(patchNoPinBody.contains(""""autoDismissMinutes":0"""))
         assertTrue(patchNoPinBody.contains(""""preferredPort":9000"""))
         assertFalse(patchNoPinBody.contains(""""pin""""))
 
@@ -738,6 +742,12 @@ class PlinthApiClientTest {
             PlinthPatchSettingsRequest(alarms = PlinthPatchAlarmDefaultsSettings(defaultSnoozeMinutes = 7))
         )
         assertTrue(invalidSnooze is PlinthResult.ApiError)
+
+        val invalidAutoDismiss = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(alarms = PlinthPatchAlarmDefaultsSettings(autoDismissMinutes = 3))
+        )
+        assertTrue(invalidAutoDismiss is PlinthResult.ApiError)
 
         val invalidPort = client.patchSettings(
             endpoint, null,

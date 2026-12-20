@@ -203,6 +203,7 @@ data class PlinthRootSettings(
 @Immutable
 data class PlinthAlarmDefaultsSettings(
     val defaultSnoozeMinutes: Int = 9,
+    val autoDismissMinutes: Int = 10,
     val defaultVolumeRamp: Boolean = true
 )
 

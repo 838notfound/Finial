@@ -859,6 +859,9 @@ class PlinthApiClient(
             if (alarms.defaultSnoozeMinutes != null && alarms.defaultSnoozeMinutes !in VALID_SNOOZE_MINUTES) {
                 return PlinthResult.ApiError(400, "validation_error", "'alarms.defaultSnoozeMinutes' must be 5, 9, 10, 15, 20, or 30")
             }
+            if (alarms.autoDismissMinutes != null && alarms.autoDismissMinutes !in VALID_AUTO_DISMISS_MINUTES) {
+                return PlinthResult.ApiError(400, "validation_error", "'alarms.autoDismissMinutes' must be 0, 1, 2, 5, 10, 15, or 30")
+            }
         }
         req.webServer?.let { web ->
             if (web.preferredPort != null && web.preferredPort != 0 && web.preferredPort !in 1024..65535) {
@@ -997,6 +1000,7 @@ class PlinthApiClient(
         private val VALID_SYNC_INTERVALS = setOf(0, 30, 60, 180)
         private val VALID_NON_ROOT = setOf("black_screen", "display_sleep")
         private val VALID_SNOOZE_MINUTES = setOf(5, 9, 10, 15, 20, 30)
+        private val VALID_AUTO_DISMISS_MINUTES = setOf(0, 1, 2, 5, 10, 15, 30)
         private val VALID_SOUND_EXTENSIONS = setOf(
             "mp3", "ogg", "wav", "m4a", "aac", "flac", "opus", "mid", "midi", "amr", "3gp"
         )

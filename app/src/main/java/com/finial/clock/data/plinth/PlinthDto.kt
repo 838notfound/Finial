@@ -377,10 +377,12 @@ data class PlinthRootSettingsDto(
 @Serializable
 data class PlinthAlarmDefaultsSettingsDto(
     val defaultSnoozeMinutes: Int = 9,
+    val autoDismissMinutes: Int = 10,
     val defaultVolumeRamp: Boolean = true
 ) {
     fun toDomain() = PlinthAlarmDefaultsSettings(
         defaultSnoozeMinutes = defaultSnoozeMinutes,
+        autoDismissMinutes = autoDismissMinutes,
         defaultVolumeRamp = defaultVolumeRamp
     )
 }
@@ -535,6 +537,7 @@ data class PlinthPatchRootSettings(
 @Serializable
 data class PlinthPatchAlarmDefaultsSettings(
     val defaultSnoozeMinutes: Int? = null,
+    val autoDismissMinutes: Int? = null,
     val defaultVolumeRamp: Boolean? = null
 )
 

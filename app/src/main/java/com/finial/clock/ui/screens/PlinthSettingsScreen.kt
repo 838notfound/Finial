@@ -758,6 +758,76 @@ fun PlinthSettingsScreen(
                             }
                         }
 
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Auto-dismiss alarm after",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (alarms.autoDismissMinutes == 0) {
+                                        "Never"
+                                    } else {
+                                        "${alarms.autoDismissMinutes} min"
+                                    },
+                                    style = MaterialTheme.typography.labelLargeEmphasized.tabular(),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    1 to "1m",
+                                    2 to "2m",
+                                    5 to "5m",
+                                    10 to "10m",
+                                    15 to "15m",
+                                    30 to "30m",
+                                    0 to "Never"
+                                ).forEach { (mins, label) ->
+                                    ToggleButton(
+                                        checked = alarms.autoDismissMinutes == mins,
+                                        onCheckedChange = {
+                                            if (alarms.autoDismissMinutes != mins) {
+                                                viewModel.patchDeviceSettings(
+                                                    PlinthPatchSettingsRequest(
+                                                        alarms = PlinthPatchAlarmDefaultsSettings(
+                                                            autoDismissMinutes = mins
+                                                        )
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                        colors = ToggleButtonDefaults.colors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         SettingsToggleRow(
                             title = "Default gradual volume ramp",
                             subtitle = "Fade new Plinth alarms in gently by default",
