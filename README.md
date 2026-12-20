@@ -9,6 +9,8 @@ Finial connects to a Plinth clock over the local Wi-Fi network using the HTTP/1.
 - **LAN Discovery & Manual Pairing**: Discovers `_plinth-alarm._tcp.` services via Android `NsdManager`, caches the active endpoint locally in Room, supports optional `X-Plinth-Pin` authentication, and allows manual `host:port` entry when multicast mDNS is blocked.
 - **Plinth Alarm Management**: Creates, edits, enables/disables, and deletes alarms stored on the paired Plinth clock, with live synchronized clock/countdown readouts (`deviceTimeMillis` anchored to monotonic `elapsedRealtime`), per-alarm ringtone selection, and quick access to Plinth's Web UI.
 - **Alarm Sounds & Audio Uploads**: Dedicated Alarm Sounds screen listing Plinth defaults, custom uploaded sounds, internal storage audio files, and system alarm tones (`GET /api/v1/sounds`), with top-pinned audio file upload (`POST /api/v1/sounds`, up to 15 MB) and upload deletion (`DELETE /api/v1/sounds`).
+- **Countdown Timers & Pomodoro**: Dedicated Timers tab supporting standard countdowns (`POST /api/v1/timer/standard/start`), auto-divided and editable Pomodoro session trees (`plan`, `start`, `tree`), live monotonic countdown display with pause/resume/skip/reset, remote Plinth display page switching (`POST /api/v1/ui/page`), timer/Pomodoro volume and behavior settings (`/api/v1/timer/settings`), and JSON session log export/clear (`/api/v1/timer/sessions*`).
+- **Config Backup & Restore (`.plconf`)**: Export and import portable `.plconf` JSON backups (up to 4 MB) of Plinth settings, alarms (`replace` or `merge`), and Google Calendar OAuth sessions (`/api/v1/config`).
 - **Plinth Device Settings**: Remote configuration of Plinth clock display (`use24Hour`, `showSeconds`, `accentColor`, `clockFont`, `applyFontToDate`, `burnInShift`, `deskBrightness`), ambient night mode schedule (`startMinutes`/`endMinutes`, weekday mask, wake duration/brightness, non-root behavior), light-level auto-blackout (`lightBlackout` thresholds, hold delay, live `/api/v1/ambient/light` sensor meter, and one-tap calibration), alarm defaults (`defaultSnoozeMinutes`, `autoDismissMinutes`, `defaultVolumeRamp`), LAN web server port/PIN, root sysfs backlight probe/test (`/api/v1/settings/root/*`), and storage status.
 - **Google Calendar Sync & Remote OAuth**: Import OAuth `credentials.json` or Client ID/Secret (`POST /api/v1/calendar/oauth`), run loopback PKCE Google sign-in from Android (`auth/start`, `auth/complete`, `auth/disconnect`), toggle per-calendar visibility (`PUT /api/v1/calendar/visible`), trigger immediate syncs, and adjust lookahead/interval rules.
 - **Media Control & Phone Bridge**: Displays active Plinth playback metadata and artwork (`<= 384 KB` JPEG), supports interactive seek and transport commands (`play`, `pause`, `previous`, `next`, `seek`, clear), mirrors active phone `MediaSession` state to Plinth, and listens for Plinth remote commands via blocking long-poll (`GET /api/v1/media/commands`).
@@ -17,7 +19,7 @@ Finial connects to a Plinth clock over the local Wi-Fi network using the HTTP/1.
 
 ## Tech Stack & SDK Targets
 
-- **Version**: `v1.1.4` (`versionCode = 7`)
+- **Version**: `v1.3.0` (`versionCode = 8`)
 - **Android SDK**: `minSdk = 28` (Android 9), `targetSdk = 36` (Android 16), `compileSdk = 37`
 - **Build Toolchain**: Gradle `9.3.1` (Kotlin DSL), Android Gradle Plugin `9.1.0`, Kotlin `2.2.10`, KSP `2.3.6`, Java 17 bytecode target
 - **Libraries**:
@@ -103,10 +105,10 @@ If signing credentials are omitted, `:app:assembleRelease` generates `app/build/
 $ANDROID_HOME/build-tools/36.0.0/apksigner sign \
   --ks /path/to/your-keystore.jks \
   --ks-key-alias YOUR_KEY_ALIAS \
-  --out app/build/outputs/apk/release/Finial-v1.1.4-release.apk \
+  --out app/build/outputs/apk/release/Finial-v1.3.0-release.apk \
   app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
 ## Protocol Specification
 
-See [PLINTH_CLIENT_GUIDELINES.md](PLINTH_CLIENT_GUIDELINES.md) for the complete LAN API contract (`/api/v1/status`, `/api/v1/alarms`, `/api/v1/media`, `/api/v1/media/commands`, `/api/v1/settings`, `/api/v1/ambient/light`, `/api/v1/sounds`, `/api/v1/calendar/*`, authentication headers, and elapsed-time sync rules).
+See [PLINTH_CLIENT_GUIDELINES.md](PLINTH_CLIENT_GUIDELINES.md) for the complete LAN API contract (`/api/v1/status`, `/api/v1/alarms`, `/api/v1/media`, `/api/v1/media/commands`, `/api/v1/settings`, `/api/v1/config`, `/api/v1/timer*`, `/api/v1/ui/page`, `/api/v1/ambient/light`, `/api/v1/sounds`, `/api/v1/calendar/*`, authentication headers, and elapsed-time sync rules).

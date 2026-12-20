@@ -328,6 +328,125 @@ data class PlinthCalendarSyncResponse(
     val status: PlinthCalendarStatus
 )
 
+// --- Portable Config Backup (.plconf) (§8D) ---
+
+@Immutable
+data class PlinthConfigImportResult(
+    val settingsRestored: Boolean = false,
+    val alarmsImported: Int = 0,
+    val alarmMode: String = "replace",
+    val calendarOAuthRestored: Boolean = false,
+    val calendarSessionRestored: Boolean = false,
+    val calendarsRestored: Int = 0,
+    val accountEmail: String? = null,
+    val warnings: List<String> = emptyList()
+)
+
+// --- Countdown Timer & Pomodoro (§9) ---
+
+@Immutable
+data class PlinthPomodoroSegment(
+    val id: String,
+    val phase: String,
+    val durationMinutes: Int,
+    val label: String
+)
+
+@Immutable
+data class PlinthPomodoroPlan(
+    val totalMinutes: Int,
+    val formula: String,
+    val segments: List<PlinthPomodoroSegment>
+)
+
+@Immutable
+data class PlinthTimerSettings(
+    val timerSoundUri: String = "builtin:timer_chime",
+    val pomodoroTransitionSoundUri: String = "builtin:pomodoro_transition",
+    val pomodoroCompleteSoundUri: String = "builtin:pomodoro_complete",
+    val timerVolumePercent: Int = 75,
+    val pomodoroVolumePercent: Int = 35,
+    val autoSwitchOnRemoteStart: Boolean = true,
+    val pauseOnAlarm: Boolean = false,
+    val autoStartPomodoroBreaks: Boolean = true
+)
+
+@Immutable
+data class PlinthTimerSnapshot(
+    val mode: String = "standard",
+    val status: String = "idle",
+    val label: String = "",
+    val totalDurationMillis: Long = 0L,
+    val remainingMillis: Long = 0L,
+    val remainingFormatted: String = "00:00",
+    val progress: Float = 0f,
+    val activeScheduleId: String = "",
+    val activeSegmentIndex: Int = 0,
+    val activeSegment: PlinthPomodoroSegment? = null,
+    val activeTree: List<PlinthPomodoroSegment> = emptyList(),
+    val activeFormula: String = "",
+    val savedPomodoroTree: List<PlinthPomodoroSegment> = emptyList(),
+    val savedPomodoroTotalMinutes: Int = 120,
+    val savedFormula: String = "",
+    val settings: PlinthTimerSettings = PlinthTimerSettings(),
+    val lastCompletedLabel: String = "",
+    val sessionCount: Int = 0,
+    val currentPage: String = "clock",
+    val syncedAtElapsedRealtimeMillis: Long = 0L
+) {
+    fun computeLiveRemainingMillis(nowElapsedRealtimeMillis: Long): Long {
+        return when (status) {
+            "running" -> {
+                val delta = (nowElapsedRealtimeMillis - syncedAtElapsedRealtimeMillis).coerceAtLeast(0L)
+                (remainingMillis - delta).coerceAtLeast(0L)
+            }
+            "completed" -> 0L
+            else -> remainingMillis.coerceAtLeast(0L)
+        }
+    }
+
+    fun computeLiveProgress(nowElapsedRealtimeMillis: Long): Float {
+        if (totalDurationMillis <= 0L) return 0f
+        val rem = computeLiveRemainingMillis(nowElapsedRealtimeMillis)
+        return (1f - (rem.toFloat() / totalDurationMillis.toFloat())).coerceIn(0f, 1f)
+    }
+}
+
+@Immutable
+data class PlinthTimerSessionRecord(
+    val id: String = "",
+    val kind: String = "standard",
+    val phase: String = "focus",
+    val label: String = "",
+    val plannedDurationSeconds: Int = 0,
+    val actualDurationSeconds: Int = 0,
+    val startedAtMillis: Long = 0L,
+    val endedAtMillis: Long = 0L,
+    val outcome: String = "",
+    val scheduleId: String = "",
+    val segmentIndex: Int = 0,
+    val totalSegments: Int = 1
+)
+
+@Immutable
+data class PlinthTimerSessionsResponse(
+    val count: Int = 0,
+    val sessions: List<PlinthTimerSessionRecord> = emptyList()
+)
+
+fun formatCountdownMillis(millis: Long): String {
+    val safeMs = millis.coerceAtLeast(0L)
+    val totalSeconds = ((safeMs + 999L) / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
 @Immutable
 data class PlinthEndpoint(
     val host: String,

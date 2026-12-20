@@ -13,11 +13,14 @@ import com.finial.clock.domain.PlinthCalendarStatus
 import com.finial.clock.domain.PlinthCalendarSyncResponse
 import com.finial.clock.domain.PlinthCalendarSyncResult
 import com.finial.clock.domain.PlinthClockSettings
+import com.finial.clock.domain.PlinthConfigImportResult
 import com.finial.clock.domain.PlinthDeviceSettings
 import com.finial.clock.domain.PlinthMediaCommand
 import com.finial.clock.domain.PlinthMediaCommandsResponse
 import com.finial.clock.domain.PlinthMediaState
 import com.finial.clock.domain.PlinthNextAlarm
+import com.finial.clock.domain.PlinthPomodoroPlan
+import com.finial.clock.domain.PlinthPomodoroSegment
 import com.finial.clock.domain.PlinthRootProbeResult
 import com.finial.clock.domain.PlinthRootSettings
 import com.finial.clock.domain.PlinthRootTestResult
@@ -25,6 +28,10 @@ import com.finial.clock.domain.PlinthSoundOption
 import com.finial.clock.domain.PlinthSoundsResponse
 import com.finial.clock.domain.PlinthStatus
 import com.finial.clock.domain.PlinthStatusMedia
+import com.finial.clock.domain.PlinthTimerSessionRecord
+import com.finial.clock.domain.PlinthTimerSessionsResponse
+import com.finial.clock.domain.PlinthTimerSettings
+import com.finial.clock.domain.PlinthTimerSnapshot
 import java.util.Locale
 import com.finial.clock.domain.PlinthStorageStatus
 import com.finial.clock.domain.PlinthWebServerSettings
@@ -761,6 +768,232 @@ data class PlinthCalendarVisibleRequest(
     val visibleCalendarIds: List<String>? = null,
     val hiddenCalendarIds: List<String>? = null,
     val syncNow: Boolean? = null
+)
+
+// --- Portable Config Backup DTOs (§8D) ---
+
+@Serializable
+data class PlinthConfigImportResultDto(
+    val settingsRestored: Boolean = false,
+    val alarmsImported: Int = 0,
+    val alarmMode: String = "replace",
+    val calendarOAuthRestored: Boolean = false,
+    val calendarSessionRestored: Boolean = false,
+    val calendarsRestored: Int = 0,
+    val accountEmail: String? = null,
+    val warnings: List<String> = emptyList()
+) {
+    fun toDomain() = PlinthConfigImportResult(
+        settingsRestored = settingsRestored,
+        alarmsImported = alarmsImported,
+        alarmMode = alarmMode,
+        calendarOAuthRestored = calendarOAuthRestored,
+        calendarSessionRestored = calendarSessionRestored,
+        calendarsRestored = calendarsRestored,
+        accountEmail = accountEmail,
+        warnings = warnings
+    )
+}
+
+// --- Countdown Timer & Pomodoro DTOs (§9) ---
+
+@Serializable
+data class PlinthPomodoroSegmentDto(
+    val id: String = "",
+    val phase: String = "focus",
+    val durationMinutes: Int = 25,
+    val label: String = "Focus"
+) {
+    fun toDomain() = PlinthPomodoroSegment(
+        id = id,
+        phase = phase.trim().lowercase(Locale.US).ifBlank { "focus" },
+        durationMinutes = durationMinutes.coerceIn(1, 240),
+        label = label
+    )
+
+    companion object {
+        fun fromDomain(segment: PlinthPomodoroSegment) = PlinthPomodoroSegmentDto(
+            id = segment.id,
+            phase = segment.phase,
+            durationMinutes = segment.durationMinutes,
+            label = segment.label
+        )
+    }
+}
+
+@Serializable
+data class PlinthPomodoroPlanDto(
+    val totalMinutes: Int = 0,
+    val formula: String = "",
+    val segments: List<PlinthPomodoroSegmentDto> = emptyList()
+) {
+    fun toDomain() = PlinthPomodoroPlan(
+        totalMinutes = totalMinutes,
+        formula = formula,
+        segments = segments.map { it.toDomain() }
+    )
+}
+
+@Serializable
+data class PlinthTimerSettingsDto(
+    val timerSoundUri: String = "builtin:timer_chime",
+    val pomodoroTransitionSoundUri: String = "builtin:pomodoro_transition",
+    val pomodoroCompleteSoundUri: String = "builtin:pomodoro_complete",
+    val timerVolumePercent: Int = 75,
+    val pomodoroVolumePercent: Int = 35,
+    val autoSwitchOnRemoteStart: Boolean = true,
+    val pauseOnAlarm: Boolean = false,
+    val autoStartPomodoroBreaks: Boolean = true
+) {
+    fun toDomain() = PlinthTimerSettings(
+        timerSoundUri = timerSoundUri,
+        pomodoroTransitionSoundUri = pomodoroTransitionSoundUri,
+        pomodoroCompleteSoundUri = pomodoroCompleteSoundUri,
+        timerVolumePercent = timerVolumePercent.coerceIn(5, 100),
+        pomodoroVolumePercent = pomodoroVolumePercent.coerceIn(5, 100),
+        autoSwitchOnRemoteStart = autoSwitchOnRemoteStart,
+        pauseOnAlarm = pauseOnAlarm,
+        autoStartPomodoroBreaks = autoStartPomodoroBreaks
+    )
+}
+
+@Serializable
+data class PlinthTimerSnapshotDto(
+    val mode: String = "standard",
+    val status: String = "idle",
+    val label: String = "",
+    val totalDurationMillis: Long = 0L,
+    val remainingMillis: Long = 0L,
+    val remainingFormatted: String = "00:00",
+    val progress: Float = 0f,
+    val activeScheduleId: String = "",
+    val activeSegmentIndex: Int = 0,
+    val activeSegment: PlinthPomodoroSegmentDto? = null,
+    val activeTree: List<PlinthPomodoroSegmentDto> = emptyList(),
+    val activeFormula: String = "",
+    val savedPomodoroTree: List<PlinthPomodoroSegmentDto> = emptyList(),
+    val savedPomodoroTotalMinutes: Int = 120,
+    val savedFormula: String = "",
+    val settings: PlinthTimerSettingsDto = PlinthTimerSettingsDto(),
+    val lastCompletedLabel: String = "",
+    val sessionCount: Int = 0,
+    val currentPage: String = "clock"
+) {
+    fun toDomain(syncedAtElapsedRealtimeMillis: Long) = PlinthTimerSnapshot(
+        mode = mode.trim().lowercase(Locale.US).ifBlank { "standard" },
+        status = status.trim().lowercase(Locale.US).ifBlank { "idle" },
+        label = label,
+        totalDurationMillis = totalDurationMillis.coerceAtLeast(0L),
+        remainingMillis = remainingMillis.coerceAtLeast(0L),
+        remainingFormatted = remainingFormatted,
+        progress = progress.coerceIn(0f, 1f),
+        activeScheduleId = activeScheduleId,
+        activeSegmentIndex = activeSegmentIndex.coerceAtLeast(0),
+        activeSegment = activeSegment?.toDomain(),
+        activeTree = activeTree.map { it.toDomain() },
+        activeFormula = activeFormula,
+        savedPomodoroTree = savedPomodoroTree.map { it.toDomain() },
+        savedPomodoroTotalMinutes = savedPomodoroTotalMinutes.coerceIn(1, 720),
+        savedFormula = savedFormula,
+        settings = settings.toDomain(),
+        lastCompletedLabel = lastCompletedLabel,
+        sessionCount = sessionCount.coerceAtLeast(0),
+        currentPage = currentPage.trim().lowercase(Locale.US).ifBlank { "clock" },
+        syncedAtElapsedRealtimeMillis = syncedAtElapsedRealtimeMillis
+    )
+}
+
+@Serializable
+data class PlinthTimerSessionRecordDto(
+    val id: String = "",
+    val kind: String = "standard",
+    val phase: String = "focus",
+    val label: String = "",
+    val plannedDurationSeconds: Int = 0,
+    val actualDurationSeconds: Int = 0,
+    val startedAtMillis: Long = 0L,
+    val endedAtMillis: Long = 0L,
+    val outcome: String = "",
+    val scheduleId: String = "",
+    val segmentIndex: Int = 0,
+    val totalSegments: Int = 1
+) {
+    fun toDomain() = PlinthTimerSessionRecord(
+        id = id,
+        kind = kind,
+        phase = phase,
+        label = label,
+        plannedDurationSeconds = plannedDurationSeconds,
+        actualDurationSeconds = actualDurationSeconds,
+        startedAtMillis = startedAtMillis,
+        endedAtMillis = endedAtMillis,
+        outcome = outcome,
+        scheduleId = scheduleId,
+        segmentIndex = segmentIndex,
+        totalSegments = totalSegments
+    )
+}
+
+@Serializable
+data class PlinthTimerSessionsResponseDto(
+    val count: Int = 0,
+    val sessions: List<PlinthTimerSessionRecordDto> = emptyList()
+) {
+    fun toDomain() = PlinthTimerSessionsResponse(
+        count = count,
+        sessions = sessions.map { it.toDomain() }
+    )
+}
+
+@Serializable
+data class PlinthTimerPageDto(
+    val page: String = "clock",
+    val wake: Boolean? = null
+)
+
+@Serializable
+data class PlinthStartStandardTimerRequest(
+    val hours: Int = 0,
+    val minutes: Int = 0,
+    val seconds: Int = 0,
+    val label: String = "",
+    val autoSwitchPage: Boolean? = null
+)
+
+@Serializable
+data class PlinthPlanPomodoroRequest(
+    val totalMinutes: Int
+)
+
+@Serializable
+data class PlinthStartPomodoroRequest(
+    val segments: List<PlinthPomodoroSegmentDto>? = null,
+    val totalMinutes: Int? = null,
+    val label: String = "",
+    val autoSwitchPage: Boolean? = null
+)
+
+@Serializable
+data class PlinthSavePomodoroTreeRequest(
+    val segments: List<PlinthPomodoroSegmentDto>
+)
+
+@Serializable
+data class PlinthPatchTimerSettingsRequest(
+    val timerSoundUri: String? = null,
+    val pomodoroTransitionSoundUri: String? = null,
+    val pomodoroCompleteSoundUri: String? = null,
+    val timerVolumePercent: Int? = null,
+    val pomodoroVolumePercent: Int? = null,
+    val autoSwitchOnRemoteStart: Boolean? = null,
+    val pauseOnAlarm: Boolean? = null,
+    val autoStartPomodoroBreaks: Boolean? = null
+)
+
+@Serializable
+data class PlinthSetPageRequest(
+    val page: String,
+    val wake: Boolean = true
 )
 
 @Serializable

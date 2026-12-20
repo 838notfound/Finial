@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -68,6 +69,7 @@ import com.finial.clock.ui.screens.PlinthScreen
 import com.finial.clock.ui.screens.PlinthSettingsScreen
 import com.finial.clock.ui.screens.PlinthViewModel
 import com.finial.clock.ui.screens.SettingsScreen
+import com.finial.clock.ui.screens.TimerScreen
 
 enum class FinialDestination(
     val route: String,
@@ -75,6 +77,7 @@ enum class FinialDestination(
     val icon: ImageVector
 ) {
     ALARMS("alarms", "Alarms", Icons.Rounded.Alarm),
+    TIMERS("timers", "Timers", Icons.Rounded.Timer),
     MEDIA("media", "Media", Icons.Rounded.MusicNote),
     DEVICES("devices", "Devices", Icons.Rounded.Devices),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
@@ -139,12 +142,27 @@ fun FinialApp(
         currentDestination?.hierarchy?.any { it.route == dest.route } == true
     } ?: FinialDestination.ALARMS
     val activeMedia = plinthUiState.media?.takeIf { it.active }
+    val activeTimer = plinthUiState.timerSnapshot
 
     val (fabIcon, fabDescription, onFabClick) = when (activeDestination) {
         FinialDestination.ALARMS -> if (isConnected) {
             Triple(Icons.Rounded.Add, "New Plinth alarm") { plinthViewModel.openNewPlinthAlarmEditor() }
         } else {
             Triple(Icons.Rounded.Router, "Connect to Plinth") { plinthViewModel.openConnectionSheet() }
+        }
+        FinialDestination.TIMERS -> when {
+            !isConnected -> Triple(Icons.Rounded.Router, "Connect to Plinth") {
+                plinthViewModel.openConnectionSheet()
+            }
+            activeTimer?.status == "running" -> Triple(Icons.Rounded.Pause, "Pause timer") {
+                plinthViewModel.pauseTimer()
+            }
+            activeTimer?.status == "paused" -> Triple(Icons.Rounded.PlayArrow, "Resume timer") {
+                plinthViewModel.resumeTimer()
+            }
+            else -> Triple(Icons.Rounded.Refresh, "Refresh timers") {
+                plinthViewModel.refreshTimerScreen()
+            }
         }
         FinialDestination.MEDIA -> when {
             !isConnected -> Triple(Icons.Rounded.Router, "Connect to Plinth") {
@@ -301,6 +319,14 @@ fun FinialApp(
                         contentBottomPadding = bottomContentPadding,
                         showFabClearance = !useRail,
                         onOpenMediaTab = { navigateToTopLevel(FinialDestination.MEDIA.route) }
+                    )
+                }
+                composable(FinialDestination.TIMERS.route) {
+                    TimerScreen(
+                        uiState = plinthUiState,
+                        viewModel = plinthViewModel,
+                        contentBottomPadding = bottomContentPadding,
+                        showFabClearance = !useRail
                     )
                 }
                 composable(FinialDestination.MEDIA.route) {

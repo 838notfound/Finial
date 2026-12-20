@@ -7,15 +7,21 @@ import com.finial.clock.domain.PlinthCalendarAuthCompleteResponse
 import com.finial.clock.domain.PlinthCalendarAuthStart
 import com.finial.clock.domain.PlinthCalendarStatus
 import com.finial.clock.domain.PlinthCalendarSyncResponse
+import com.finial.clock.domain.PlinthConfigImportResult
 import com.finial.clock.domain.PlinthDeviceSettings
 import com.finial.clock.domain.PlinthEndpoint
 import com.finial.clock.domain.PlinthMediaCommandsResponse
 import com.finial.clock.domain.PlinthMediaState
+import com.finial.clock.domain.PlinthPomodoroPlan
+import com.finial.clock.domain.PlinthPomodoroSegment
 import com.finial.clock.domain.PlinthRootProbeResult
 import com.finial.clock.domain.PlinthRootTestResult
 import com.finial.clock.domain.PlinthSoundOption
 import com.finial.clock.domain.PlinthSoundsResponse
 import com.finial.clock.domain.PlinthStatus
+import com.finial.clock.domain.PlinthTimerSessionsResponse
+import com.finial.clock.domain.PlinthTimerSettings
+import com.finial.clock.domain.PlinthTimerSnapshot
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Locale
@@ -729,6 +735,377 @@ class PlinthApiClient(
         }
     }
 
+    // --- Portable Config Backup & Restore (.plconf) (§8D) ---
+
+    suspend fun exportConfigRaw(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        includeSettings: Boolean = true,
+        includeAlarms: Boolean = true,
+        includeCalendarSession: Boolean = true,
+        download: Boolean = true
+    ): PlinthResult<String> {
+        val query = buildString {
+            append("?includeSettings=").append(if (includeSettings) "1" else "0")
+            append("&includeAlarms=").append(if (includeAlarms) "1" else "0")
+            append("&includeCalendarSession=").append(if (includeCalendarSession) "1" else "0")
+            append("&download=").append(if (download) "1" else "0")
+        }
+        return executeRequest(
+            httpClient = managementClient,
+            endpoint = endpoint,
+            path = "/api/v1/config$query",
+            method = "GET",
+            requestBody = null,
+            pin = pin,
+            extraHeaders = emptyMap()
+        ) { raw -> raw }
+    }
+
+    suspend fun importConfig(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        rawJson: String,
+        mode: String = "replace",
+        syncCalendar: Boolean = true
+    ): PlinthResult<PlinthConfigImportResult> {
+        val normalizedMode = mode.trim().lowercase(Locale.US)
+        if (normalizedMode !in VALID_CONFIG_MODES) {
+            return PlinthResult.ApiError(400, "validation_error", "'mode' must be 'replace' or 'merge'")
+        }
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) {
+            return PlinthResult.ApiError(400, "validation_error", "Selected file is not a valid .plconf JSON object")
+        }
+        val bytes = trimmed.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_CONFIG_BYTES) {
+            return PlinthResult.ApiError(413, "payload_too_large", ".plconf payload exceeds 4 MB limit")
+        }
+        val query = "?mode=$normalizedMode&syncCalendar=${if (syncCalendar) "1" else "0"}"
+        return executeRequest(
+            httpClient = managementClient,
+            endpoint = endpoint,
+            path = "/api/v1/config$query",
+            method = "POST",
+            requestBody = bytes.toRequestBody(JSON_MEDIA_TYPE),
+            pin = pin,
+            extraHeaders = emptyMap()
+        ) { raw ->
+            json.decodeFromString<PlinthConfigImportResultDto>(raw).toDomain()
+        }
+    }
+
+    // --- Countdown Timer, Pomodoro & Display Page API (§9) ---
+
+    suspend fun getTimer(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthTimerSnapshot> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/timer",
+        method = "GET",
+        bodyJson = null,
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthTimerSnapshotDto>(raw)
+            .toDomain(syncedAtElapsedRealtimeMillis = elapsedRealtimeProvider())
+    }
+
+    suspend fun startStandardTimer(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        request: PlinthStartStandardTimerRequest
+    ): PlinthResult<PlinthTimerSnapshot> {
+        val totalSeconds = request.hours * 3600L + request.minutes * 60L + request.seconds
+        if (request.hours < 0 || request.minutes < 0 || request.seconds < 0 ||
+            request.hours > 99 || request.minutes > 5999 || request.seconds > 5999 ||
+            totalSeconds !in 1L..(99L * 3600L + 59L * 60L + 59L)
+        ) {
+            return PlinthResult.ApiError(
+                400,
+                "validation_error",
+                "Timer duration must be between 1 second and 99:59:59"
+            )
+        }
+        val cleaned = request.copy(label = request.label.trim().take(MAX_LABEL_LENGTH))
+        return executeJson(
+            httpClient = client,
+            endpoint = endpoint,
+            path = "/api/v1/timer/standard/start",
+            method = "POST",
+            bodyJson = json.encodeToString(cleaned),
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthTimerSnapshotDto>(raw)
+                .toDomain(syncedAtElapsedRealtimeMillis = elapsedRealtimeProvider())
+        }
+    }
+
+    suspend fun planPomodoro(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        totalMinutes: Int
+    ): PlinthResult<PlinthPomodoroPlan> {
+        if (totalMinutes !in MIN_POMODORO_MINUTES..MAX_POMODORO_MINUTES) {
+            return PlinthResult.ApiError(
+                400,
+                "validation_error",
+                "'totalMinutes' must be $MIN_POMODORO_MINUTES..$MAX_POMODORO_MINUTES"
+            )
+        }
+        return executeJson(
+            httpClient = client,
+            endpoint = endpoint,
+            path = "/api/v1/timer/pomodoro/plan",
+            method = "POST",
+            bodyJson = json.encodeToString(PlinthPlanPomodoroRequest(totalMinutes)),
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthPomodoroPlanDto>(raw).toDomain()
+        }
+    }
+
+    suspend fun startPomodoro(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        segments: List<PlinthPomodoroSegment>? = null,
+        totalMinutes: Int? = null,
+        label: String = "",
+        autoSwitchPage: Boolean? = null
+    ): PlinthResult<PlinthTimerSnapshot> {
+        if (segments != null) {
+            validatePomodoroSegments(segments)?.let { return it }
+        }
+        if (totalMinutes != null && totalMinutes !in MIN_POMODORO_MINUTES..MAX_POMODORO_MINUTES) {
+            return PlinthResult.ApiError(
+                400,
+                "validation_error",
+                "'totalMinutes' must be $MIN_POMODORO_MINUTES..$MAX_POMODORO_MINUTES"
+            )
+        }
+        val body = PlinthStartPomodoroRequest(
+            segments = segments?.map(PlinthPomodoroSegmentDto::fromDomain),
+            totalMinutes = totalMinutes,
+            label = label.trim().take(MAX_LABEL_LENGTH),
+            autoSwitchPage = autoSwitchPage
+        )
+        return executeJson(
+            httpClient = client,
+            endpoint = endpoint,
+            path = "/api/v1/timer/pomodoro/start",
+            method = "POST",
+            bodyJson = json.encodeToString(body),
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthTimerSnapshotDto>(raw)
+                .toDomain(syncedAtElapsedRealtimeMillis = elapsedRealtimeProvider())
+        }
+    }
+
+    suspend fun savePomodoroTree(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        segments: List<PlinthPomodoroSegment>
+    ): PlinthResult<PlinthTimerSnapshot> {
+        validatePomodoroSegments(segments)?.let { return it }
+        val body = PlinthSavePomodoroTreeRequest(
+            segments = segments.map(PlinthPomodoroSegmentDto::fromDomain)
+        )
+        return executeJson(
+            httpClient = client,
+            endpoint = endpoint,
+            path = "/api/v1/timer/pomodoro/tree",
+            method = "PUT",
+            bodyJson = json.encodeToString(body),
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthTimerSnapshotDto>(raw)
+                .toDomain(syncedAtElapsedRealtimeMillis = elapsedRealtimeProvider())
+        }
+    }
+
+    suspend fun pauseTimer(endpoint: PlinthEndpoint, pin: String?): PlinthResult<PlinthTimerSnapshot> =
+        postTimerAction(endpoint, pin, "/api/v1/timer/pause")
+
+    suspend fun resumeTimer(endpoint: PlinthEndpoint, pin: String?): PlinthResult<PlinthTimerSnapshot> =
+        postTimerAction(endpoint, pin, "/api/v1/timer/resume")
+
+    suspend fun skipTimer(endpoint: PlinthEndpoint, pin: String?): PlinthResult<PlinthTimerSnapshot> =
+        postTimerAction(endpoint, pin, "/api/v1/timer/skip")
+
+    suspend fun resetTimer(endpoint: PlinthEndpoint, pin: String?): PlinthResult<PlinthTimerSnapshot> =
+        postTimerAction(endpoint, pin, "/api/v1/timer/reset")
+
+    private suspend fun postTimerAction(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        path: String
+    ): PlinthResult<PlinthTimerSnapshot> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = path,
+        method = "POST",
+        bodyJson = "{}",
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthTimerSnapshotDto>(raw)
+            .toDomain(syncedAtElapsedRealtimeMillis = elapsedRealtimeProvider())
+    }
+
+    suspend fun getTimerSettings(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthTimerSettings> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/timer/settings",
+        method = "GET",
+        bodyJson = null,
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthTimerSettingsDto>(raw).toDomain()
+    }
+
+    suspend fun patchTimerSettings(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        request: PlinthPatchTimerSettingsRequest
+    ): PlinthResult<PlinthTimerSettings> {
+        if (request.timerVolumePercent != null && request.timerVolumePercent !in 5..100) {
+            return PlinthResult.ApiError(400, "validation_error", "'timerVolumePercent' must be 5..100")
+        }
+        if (request.pomodoroVolumePercent != null && request.pomodoroVolumePercent !in 5..100) {
+            return PlinthResult.ApiError(400, "validation_error", "'pomodoroVolumePercent' must be 5..100")
+        }
+        listOf(
+            "timerSoundUri" to request.timerSoundUri,
+            "pomodoroTransitionSoundUri" to request.pomodoroTransitionSoundUri,
+            "pomodoroCompleteSoundUri" to request.pomodoroCompleteSoundUri
+        ).forEach { (key, value) ->
+            if (value != null && !isValidTimerSoundUri(value)) {
+                return PlinthResult.ApiError(
+                    400,
+                    "validation_error",
+                    "'$key' must be empty, builtin:*, content://, file://, or file path"
+                )
+            }
+        }
+        return executeJson(
+            httpClient = client,
+            endpoint = endpoint,
+            path = "/api/v1/timer/settings",
+            method = "PATCH",
+            bodyJson = json.encodeToString(request),
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthTimerSettingsDto>(raw).toDomain()
+        }
+    }
+
+    suspend fun getTimerSessions(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<PlinthTimerSessionsResponse> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/timer/sessions",
+        method = "GET",
+        bodyJson = null,
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthTimerSessionsResponseDto>(raw).toDomain()
+    }
+
+    suspend fun exportTimerSessionsRaw(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<String> = executeRequest(
+        httpClient = managementClient,
+        endpoint = endpoint,
+        path = "/api/v1/timer/sessions/export",
+        method = "GET",
+        requestBody = null,
+        pin = pin,
+        extraHeaders = emptyMap()
+    ) { raw -> raw }
+
+    suspend fun clearTimerSessions(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<Unit> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/timer/sessions",
+        method = "DELETE",
+        bodyJson = null,
+        pin = pin
+    ) { Unit }
+
+    suspend fun getDisplayPage(
+        endpoint: PlinthEndpoint,
+        pin: String?
+    ): PlinthResult<String> = executeJson(
+        httpClient = client,
+        endpoint = endpoint,
+        path = "/api/v1/ui/page",
+        method = "GET",
+        bodyJson = null,
+        pin = pin
+    ) { raw ->
+        json.decodeFromString<PlinthTimerPageDto>(raw).page
+    }
+
+    suspend fun setDisplayPage(
+        endpoint: PlinthEndpoint,
+        pin: String?,
+        page: String,
+        wake: Boolean = true
+    ): PlinthResult<String> {
+        val normalized = page.trim().lowercase(Locale.US)
+        if (normalized !in VALID_PAGES) {
+            return PlinthResult.ApiError(400, "validation_error", "'page' must be timer, clock, calendar, or media")
+        }
+        return executeJson(
+            httpClient = client,
+            endpoint = endpoint,
+            path = "/api/v1/ui/page",
+            method = "POST",
+            bodyJson = json.encodeToString(PlinthSetPageRequest(page = normalized, wake = wake)),
+            pin = pin
+        ) { raw ->
+            json.decodeFromString<PlinthTimerPageDto>(raw).page
+        }
+    }
+
+    private fun validatePomodoroSegments(segments: List<PlinthPomodoroSegment>): PlinthResult.ApiError? {
+        if (segments.isEmpty()) {
+            return PlinthResult.ApiError(400, "validation_error", "'segments' must contain at least 1 entry")
+        }
+        if (segments.size > 48) {
+            return PlinthResult.ApiError(400, "validation_error", "'segments' cannot exceed 48 entries")
+        }
+        for (seg in segments) {
+            val phase = seg.phase.trim().lowercase(Locale.US)
+            if (phase != "focus" && phase != "break") {
+                return PlinthResult.ApiError(400, "validation_error", "Segment phase must be 'focus' or 'break'")
+            }
+            if (seg.durationMinutes !in 1..240) {
+                return PlinthResult.ApiError(400, "validation_error", "Segment 'durationMinutes' must be 1..240")
+            }
+        }
+        return null
+    }
+
+    private fun isValidTimerSoundUri(value: String): Boolean {
+        val raw = value.trim()
+        return raw.isEmpty() ||
+            raw.startsWith("builtin:") ||
+            raw.startsWith("content://") ||
+            raw.startsWith("file://") ||
+            raw.startsWith("/")
+    }
+
     // --- Validation & Request Execution Helpers ---
 
     private fun validateAlarmFields(
@@ -982,9 +1359,14 @@ class PlinthApiClient(
 
     companion object {
         private const val MAX_BODY_BYTES = 512 * 1024
+        private const val MAX_CONFIG_BYTES = 4 * 1024 * 1024
         private const val MAX_ARTWORK_BYTES = 384 * 1024
         private const val MAX_SOUND_UPLOAD_BYTES = 15 * 1024 * 1024
         private const val MAX_LABEL_LENGTH = 80
+        private const val MIN_POMODORO_MINUTES = 1
+        private const val MAX_POMODORO_MINUTES = 720
+        private val VALID_CONFIG_MODES = setOf("replace", "merge")
+        private val VALID_PAGES = setOf("timer", "clock", "calendar", "media")
         private val VALID_MEDIA_ACTIONS = setOf("play", "pause", "toggle", "previous", "next", "seek")
         private val VALID_ACCENTS = setOf("teal", "amber", "blue_grey", "red")
         private val VALID_CLOCK_FONTS = setOf(

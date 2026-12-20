@@ -10,8 +10,10 @@ import com.finial.clock.data.plinth.PlinthCreateAlarmRequest
 import com.finial.clock.data.plinth.PlinthNsdDiscovery
 import com.finial.clock.data.plinth.PlinthPatchMediaRequest
 import com.finial.clock.data.plinth.PlinthPatchSettingsRequest
+import com.finial.clock.data.plinth.PlinthPatchTimerSettingsRequest
 import com.finial.clock.data.plinth.PlinthPostMediaRequest
 import com.finial.clock.data.plinth.PlinthResult
+import com.finial.clock.data.plinth.PlinthStartStandardTimerRequest
 import com.finial.clock.data.plinth.PlinthUpdateAlarmRequest
 import com.finial.clock.data.prefs.FinialPreferencesDataStore
 import com.finial.clock.domain.PlinthAlarm
@@ -20,15 +22,21 @@ import com.finial.clock.domain.PlinthCalendarAuthCompleteResponse
 import com.finial.clock.domain.PlinthCalendarAuthStart
 import com.finial.clock.domain.PlinthCalendarStatus
 import com.finial.clock.domain.PlinthCalendarSyncResponse
+import com.finial.clock.domain.PlinthConfigImportResult
 import com.finial.clock.domain.PlinthDeviceSettings
 import com.finial.clock.domain.PlinthEndpoint
 import com.finial.clock.domain.PlinthMediaCommandsResponse
 import com.finial.clock.domain.PlinthMediaState
+import com.finial.clock.domain.PlinthPomodoroPlan
+import com.finial.clock.domain.PlinthPomodoroSegment
 import com.finial.clock.domain.PlinthRootProbeResult
 import com.finial.clock.domain.PlinthRootTestResult
 import com.finial.clock.domain.PlinthSoundOption
 import com.finial.clock.domain.PlinthSoundsResponse
 import com.finial.clock.domain.PlinthStatus
+import com.finial.clock.domain.PlinthTimerSessionsResponse
+import com.finial.clock.domain.PlinthTimerSettings
+import com.finial.clock.domain.PlinthTimerSnapshot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -72,6 +80,12 @@ class PlinthRepository(
 
     private val _soundsFlow = MutableStateFlow<PlinthSoundsResponse?>(null)
     val soundsFlow: StateFlow<PlinthSoundsResponse?> = _soundsFlow.asStateFlow()
+
+    private val _timerSnapshotFlow = MutableStateFlow<PlinthTimerSnapshot?>(null)
+    val timerSnapshotFlow: StateFlow<PlinthTimerSnapshot?> = _timerSnapshotFlow.asStateFlow()
+
+    private val _timerSessionsFlow = MutableStateFlow<PlinthTimerSessionsResponse?>(null)
+    val timerSessionsFlow: StateFlow<PlinthTimerSessionsResponse?> = _timerSessionsFlow.asStateFlow()
 
     val endpointFlow: Flow<PlinthEndpoint?> = prefs.lastEndpointFlow
 
@@ -133,6 +147,8 @@ class PlinthRepository(
         _ambientLightFlow.value = null
         _calendarStatusFlow.value = null
         _soundsFlow.value = null
+        _timerSnapshotFlow.value = null
+        _timerSessionsFlow.value = null
     }
 
     /**
@@ -337,6 +353,168 @@ class PlinthRepository(
         }.also { res ->
             if (res is PlinthResult.Success) {
                 _ambientLightFlow.value = res.data
+            }
+        }
+    }
+
+    // --- Portable Config Backup & Restore (.plconf) (§8D) ---
+
+    suspend fun exportConfigRaw(
+        includeSettings: Boolean,
+        includeAlarms: Boolean,
+        includeCalendarSession: Boolean
+    ): PlinthResult<String> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.exportConfigRaw(
+                endpoint = endpoint,
+                pin = pin,
+                includeSettings = includeSettings,
+                includeAlarms = includeAlarms,
+                includeCalendarSession = includeCalendarSession,
+                download = true
+            )
+        }
+    }
+
+    suspend fun importConfig(
+        rawJson: String,
+        mode: String = "replace",
+        syncCalendar: Boolean = true
+    ): PlinthResult<PlinthConfigImportResult> {
+        val res = executeWithEndpointFallback { endpoint, pin ->
+            apiClient.importConfig(
+                endpoint = endpoint,
+                pin = pin,
+                rawJson = rawJson,
+                mode = mode,
+                syncCalendar = syncCalendar
+            )
+        }
+        if (res is PlinthResult.Success) {
+            delay(350L)
+            refreshAll(allowNsdFallback = true)
+        }
+        return res
+    }
+
+    // --- Countdown Timer, Pomodoro & Display Page (§9) ---
+
+    suspend fun refreshTimer(): PlinthResult<PlinthTimerSnapshot> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.getTimer(endpoint, pin)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _timerSnapshotFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun startStandardTimer(
+        request: PlinthStartStandardTimerRequest
+    ): PlinthResult<PlinthTimerSnapshot> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.startStandardTimer(endpoint, pin, request)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _timerSnapshotFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun planPomodoro(totalMinutes: Int): PlinthResult<PlinthPomodoroPlan> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.planPomodoro(endpoint, pin, totalMinutes)
+        }
+    }
+
+    suspend fun startPomodoro(
+        segments: List<PlinthPomodoroSegment>? = null,
+        totalMinutes: Int? = null,
+        label: String = "",
+        autoSwitchPage: Boolean? = null
+    ): PlinthResult<PlinthTimerSnapshot> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.startPomodoro(endpoint, pin, segments, totalMinutes, label, autoSwitchPage)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _timerSnapshotFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun savePomodoroTree(
+        segments: List<PlinthPomodoroSegment>
+    ): PlinthResult<PlinthTimerSnapshot> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.savePomodoroTree(endpoint, pin, segments)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _timerSnapshotFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun pauseTimer(): PlinthResult<PlinthTimerSnapshot> =
+        executeWithEndpointFallback { endpoint, pin -> apiClient.pauseTimer(endpoint, pin) }
+            .also { if (it is PlinthResult.Success) _timerSnapshotFlow.value = it.data }
+
+    suspend fun resumeTimer(): PlinthResult<PlinthTimerSnapshot> =
+        executeWithEndpointFallback { endpoint, pin -> apiClient.resumeTimer(endpoint, pin) }
+            .also { if (it is PlinthResult.Success) _timerSnapshotFlow.value = it.data }
+
+    suspend fun skipTimer(): PlinthResult<PlinthTimerSnapshot> =
+        executeWithEndpointFallback { endpoint, pin -> apiClient.skipTimer(endpoint, pin) }
+            .also { if (it is PlinthResult.Success) _timerSnapshotFlow.value = it.data }
+
+    suspend fun resetTimer(): PlinthResult<PlinthTimerSnapshot> =
+        executeWithEndpointFallback { endpoint, pin -> apiClient.resetTimer(endpoint, pin) }
+            .also { if (it is PlinthResult.Success) _timerSnapshotFlow.value = it.data }
+
+    suspend fun patchTimerSettings(
+        request: PlinthPatchTimerSettingsRequest
+    ): PlinthResult<PlinthTimerSettings> {
+        val res = executeWithEndpointFallback { endpoint, pin ->
+            apiClient.patchTimerSettings(endpoint, pin, request)
+        }
+        if (res is PlinthResult.Success) {
+            _timerSnapshotFlow.value = _timerSnapshotFlow.value?.copy(settings = res.data)
+        }
+        return res
+    }
+
+    suspend fun refreshTimerSessions(): PlinthResult<PlinthTimerSessionsResponse> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.getTimerSessions(endpoint, pin)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _timerSessionsFlow.value = res.data
+            }
+        }
+    }
+
+    suspend fun exportTimerSessionsRaw(): PlinthResult<String> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.exportTimerSessionsRaw(endpoint, pin)
+        }
+    }
+
+    suspend fun clearTimerSessions(): PlinthResult<Unit> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.clearTimerSessions(endpoint, pin)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _timerSessionsFlow.value = PlinthTimerSessionsResponse(count = 0, sessions = emptyList())
+                _timerSnapshotFlow.value = _timerSnapshotFlow.value?.copy(sessionCount = 0)
+            }
+        }
+    }
+
+    suspend fun setDisplayPage(page: String, wake: Boolean = true): PlinthResult<String> {
+        return executeWithEndpointFallback { endpoint, pin ->
+            apiClient.setDisplayPage(endpoint, pin, page, wake)
+        }.also { res ->
+            if (res is PlinthResult.Success) {
+                _timerSnapshotFlow.value = _timerSnapshotFlow.value?.copy(currentPage = res.data)
             }
         }
     }
@@ -622,6 +800,10 @@ class PlinthRepository(
         }
         when (val calRes = apiClient.getCalendarStatus(endpoint, pin)) {
             is PlinthResult.Success -> _calendarStatusFlow.value = calRes.data
+            else -> Unit
+        }
+        when (val timerRes = apiClient.getTimer(endpoint, pin)) {
+            is PlinthResult.Success -> _timerSnapshotFlow.value = timerRes.data
             else -> Unit
         }
 

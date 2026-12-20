@@ -8,8 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.finial.clock.FinialApplication
 import com.finial.clock.data.plinth.PlinthCreateAlarmRequest
 import com.finial.clock.data.plinth.PlinthPatchSettingsRequest
+import com.finial.clock.data.plinth.PlinthPatchTimerSettingsRequest
 import com.finial.clock.data.plinth.PlinthPatchWebServerSettings
 import com.finial.clock.data.plinth.PlinthResult
+import com.finial.clock.data.plinth.PlinthStartStandardTimerRequest
 import com.finial.clock.data.plinth.PlinthUpdateAlarmRequest
 import com.finial.clock.domain.AppSettings
 import com.finial.clock.domain.DaysMask
@@ -17,14 +19,19 @@ import com.finial.clock.domain.PlinthAlarm
 import com.finial.clock.domain.PlinthAmbientLightReading
 import com.finial.clock.domain.PlinthCalendarAuthStart
 import com.finial.clock.domain.PlinthCalendarStatus
+import com.finial.clock.domain.PlinthConfigImportResult
 import com.finial.clock.domain.PlinthDeviceSettings
 import com.finial.clock.domain.PlinthEndpoint
 import com.finial.clock.domain.PlinthMediaState
+import com.finial.clock.domain.PlinthPomodoroPlan
+import com.finial.clock.domain.PlinthPomodoroSegment
 import com.finial.clock.domain.PlinthRootProbeResult
 import com.finial.clock.domain.PlinthRootTestResult
 import com.finial.clock.domain.PlinthSoundOption
 import com.finial.clock.domain.PlinthSoundsResponse
 import com.finial.clock.domain.PlinthStatus
+import com.finial.clock.domain.PlinthTimerSessionsResponse
+import com.finial.clock.domain.PlinthTimerSnapshot
 import com.finial.clock.media.BackgroundPermissionHealth
 import com.finial.clock.media.BackgroundPermissionHelper
 import com.finial.clock.media.MediaBridgeStatus
@@ -56,6 +63,11 @@ data class PlinthUiState(
     val calendarAuthSession: PlinthCalendarAuthStart? = null,
     val rootProbeResult: PlinthRootProbeResult? = null,
     val rootTestResult: PlinthRootTestResult? = null,
+    val timerSnapshot: PlinthTimerSnapshot? = null,
+    val timerSessions: PlinthTimerSessionsResponse? = null,
+    val lastConfigImportResult: PlinthConfigImportResult? = null,
+    val isConfigBusy: Boolean = false,
+    val isTimerBusy: Boolean = false,
     val bridgeStatus: MediaBridgeStatus = MediaBridgeStatus(),
     val backgroundPermissions: BackgroundPermissionHealth = BackgroundPermissionHealth(
         hasNotificationAccess = false,
@@ -120,7 +132,12 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
         val sounds: PlinthSoundsResponse? = null,
         val authSession: PlinthCalendarAuthStart? = null,
         val rootProbe: PlinthRootProbeResult? = null,
-        val rootTest: PlinthRootTestResult? = null
+        val rootTest: PlinthRootTestResult? = null,
+        val timerSnapshot: PlinthTimerSnapshot? = null,
+        val timerSessions: PlinthTimerSessionsResponse? = null,
+        val configImportResult: PlinthConfigImportResult? = null,
+        val isConfigBusy: Boolean = false,
+        val isTimerBusy: Boolean = false
     )
 
     private data class EditorHolder(
@@ -137,6 +154,9 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
     private val rootProbeFlow = MutableStateFlow<PlinthRootProbeResult?>(null)
     private val rootTestFlow = MutableStateFlow<PlinthRootTestResult?>(null)
     private val isAmbientLightLoadingFlow = MutableStateFlow(false)
+    private val configImportResultFlow = MutableStateFlow<PlinthConfigImportResult?>(null)
+    private val isConfigBusyFlow = MutableStateFlow(false)
+    private val isTimerBusyFlow = MutableStateFlow(false)
 
     private var discoveryJob: Job? = null
     private var pollingJob: Job? = null
@@ -159,19 +179,35 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
             plinthRepo.ambientLightFlow,
             isAmbientLightLoadingFlow
         ) { devSettings, light, lightLoading -> Triple(devSettings, light, lightLoading) },
-        plinthRepo.calendarStatusFlow,
-        plinthRepo.soundsFlow,
-        combine(authSessionFlow, rootProbeFlow, rootTestFlow) { a, p, t -> Triple(a, p, t) }
-    ) { (devSettings, light, lightLoading), calStatus, sounds, (auth, probe, test) ->
+        combine(
+            plinthRepo.calendarStatusFlow,
+            plinthRepo.soundsFlow,
+            combine(authSessionFlow, rootProbeFlow, rootTestFlow) { a, p, t -> Triple(a, p, t) }
+        ) { calStatus, sounds, apt -> Triple(calStatus, sounds, apt) },
+        combine(
+            plinthRepo.timerSnapshotFlow,
+            plinthRepo.timerSessionsFlow
+        ) { timer, sessions -> timer to sessions },
+        combine(
+            configImportResultFlow,
+            isConfigBusyFlow,
+            isTimerBusyFlow
+        ) { importRes, cfgBusy, timerBusy -> Triple(importRes, cfgBusy, timerBusy) }
+    ) { (devSettings, light, lightLoading), (calStatus, sounds, apt), (timer, sessions), (importRes, cfgBusy, timerBusy) ->
         RemoteExtrasSnapshot(
             deviceSettings = devSettings,
             ambientLight = light,
             isAmbientLightLoading = lightLoading,
             calendarStatus = calStatus,
             sounds = sounds,
-            authSession = auth,
-            rootProbe = probe,
-            rootTest = test
+            authSession = apt.first,
+            rootProbe = apt.second,
+            rootTest = apt.third,
+            timerSnapshot = timer,
+            timerSessions = sessions,
+            configImportResult = importRes,
+            isConfigBusy = cfgBusy,
+            isTimerBusy = timerBusy
         )
     }
 
@@ -195,6 +231,11 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
             calendarAuthSession = extras.authSession,
             rootProbeResult = extras.rootProbe,
             rootTestResult = extras.rootTest,
+            timerSnapshot = extras.timerSnapshot,
+            timerSessions = extras.timerSessions,
+            lastConfigImportResult = extras.configImportResult,
+            isConfigBusy = extras.isConfigBusy,
+            isTimerBusy = extras.isTimerBusy,
             bridgeStatus = bridge,
             backgroundPermissions = bgPerm,
             discoveredEndpoints = transient.discoveredEndpoints,
@@ -971,6 +1012,289 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
                     isOfflineStale = true,
                     feedbackMessage = result.message
                 )
+            }
+        }
+    }
+
+    // --- Portable Config Backup & Restore (.plconf) (§8D) ---
+
+    fun clearConfigImportResult() {
+        configImportResultFlow.value = null
+    }
+
+    fun exportConfigBackup(
+        includeSettings: Boolean,
+        includeAlarms: Boolean,
+        includeCalendarSession: Boolean,
+        onReady: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            isConfigBusyFlow.value = true
+            try {
+                when (val res = plinthRepo.exportConfigRaw(includeSettings, includeAlarms, includeCalendarSession)) {
+                    is PlinthResult.Success -> onReady(res.data)
+                    is PlinthResult.AuthRequired -> {
+                        transientFlow.value = transientFlow.value.copy(
+                            showPinDialog = true,
+                            pinError = "Enter your Plinth PIN to export .plconf backup"
+                        )
+                    }
+                    is PlinthResult.ApiError -> {
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = res.message)
+                    }
+                    is PlinthResult.NetworkError -> {
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = res.message)
+                    }
+                }
+            } finally {
+                isConfigBusyFlow.value = false
+            }
+        }
+    }
+
+    fun importConfigBackup(
+        rawJson: String,
+        mode: String,
+        syncCalendar: Boolean
+    ) {
+        viewModelScope.launch {
+            isConfigBusyFlow.value = true
+            try {
+                when (val res = plinthRepo.importConfig(rawJson, mode = mode, syncCalendar = syncCalendar)) {
+                    is PlinthResult.Success -> {
+                        configImportResultFlow.value = res.data
+                        val msg = buildString {
+                            append("Imported ")
+                            append(res.data.alarmsImported)
+                            append(if (res.data.alarmsImported == 1) " alarm" else " alarms")
+                            if (res.data.settingsRestored) append(" · settings restored")
+                            if (res.data.calendarSessionRestored) append(" · calendar restored")
+                        }
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = msg)
+                    }
+                    is PlinthResult.AuthRequired -> {
+                        transientFlow.value = transientFlow.value.copy(
+                            showPinDialog = true,
+                            pinError = "Enter your Plinth PIN to import .plconf backup"
+                        )
+                    }
+                    is PlinthResult.ApiError -> {
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = res.message)
+                    }
+                    is PlinthResult.NetworkError -> {
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = res.message)
+                    }
+                }
+            } finally {
+                isConfigBusyFlow.value = false
+            }
+        }
+    }
+
+    // --- Countdown Timer, Pomodoro & Display Page (§9) ---
+
+    fun refreshTimerScreen() {
+        viewModelScope.launch {
+            executeTimerOp(silent = true) {
+                val timerRes = plinthRepo.refreshTimer()
+                plinthRepo.refreshTimerSessions()
+                timerRes
+            }
+        }
+    }
+
+    fun refreshTimer(silent: Boolean = false) {
+        viewModelScope.launch {
+            executeTimerOp(silent = silent) { plinthRepo.refreshTimer() }
+        }
+    }
+
+    fun startStandardTimer(
+        hours: Int,
+        minutes: Int,
+        seconds: Int,
+        label: String,
+        autoSwitchPage: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            executeTimerOp(successMessage = "Timer started on Plinth") {
+                plinthRepo.startStandardTimer(
+                    PlinthStartStandardTimerRequest(
+                        hours = hours,
+                        minutes = minutes,
+                        seconds = seconds,
+                        label = label,
+                        autoSwitchPage = autoSwitchPage
+                    )
+                )
+            }
+        }
+    }
+
+    fun planPomodoro(totalMinutes: Int, onPlanned: (PlinthPomodoroPlan) -> Unit) {
+        viewModelScope.launch {
+            isTimerBusyFlow.value = true
+            try {
+                when (val res = plinthRepo.planPomodoro(totalMinutes)) {
+                    is PlinthResult.Success -> onPlanned(res.data)
+                    is PlinthResult.AuthRequired -> {
+                        transientFlow.value = transientFlow.value.copy(showPinDialog = true)
+                    }
+                    is PlinthResult.ApiError -> {
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = res.message)
+                    }
+                    is PlinthResult.NetworkError -> {
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = res.message)
+                    }
+                }
+            } finally {
+                isTimerBusyFlow.value = false
+            }
+        }
+    }
+
+    fun startPomodoro(
+        segments: List<PlinthPomodoroSegment>? = null,
+        totalMinutes: Int? = null,
+        label: String = "",
+        autoSwitchPage: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            executeTimerOp(successMessage = "Pomodoro started on Plinth") {
+                plinthRepo.startPomodoro(segments, totalMinutes, label, autoSwitchPage)
+            }
+        }
+    }
+
+    fun savePomodoroTree(segments: List<PlinthPomodoroSegment>) {
+        viewModelScope.launch {
+            executeTimerOp(successMessage = "Pomodoro tree saved") {
+                plinthRepo.savePomodoroTree(segments)
+            }
+        }
+    }
+
+    fun pauseTimer() {
+        viewModelScope.launch {
+            executeTimerOp { plinthRepo.pauseTimer() }
+        }
+    }
+
+    fun resumeTimer() {
+        viewModelScope.launch {
+            executeTimerOp { plinthRepo.resumeTimer() }
+        }
+    }
+
+    fun skipTimer() {
+        viewModelScope.launch {
+            executeTimerOp(successMessage = "Skipped to next segment") {
+                plinthRepo.skipTimer().also { plinthRepo.refreshTimerSessions() }
+            }
+        }
+    }
+
+    fun resetTimer() {
+        viewModelScope.launch {
+            executeTimerOp(successMessage = "Timer reset") {
+                plinthRepo.resetTimer().also { plinthRepo.refreshTimerSessions() }
+            }
+        }
+    }
+
+    fun patchTimerSettings(request: PlinthPatchTimerSettingsRequest, successMessage: String? = null) {
+        viewModelScope.launch {
+            executeTimerOp(successMessage = successMessage) {
+                plinthRepo.patchTimerSettings(request)
+            }
+        }
+    }
+
+    fun refreshTimerSessions() {
+        viewModelScope.launch {
+            executeTimerOp(silent = true) { plinthRepo.refreshTimerSessions() }
+        }
+    }
+
+    fun exportTimerSessions(onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            isTimerBusyFlow.value = true
+            try {
+                when (val res = plinthRepo.exportTimerSessionsRaw()) {
+                    is PlinthResult.Success -> onReady(res.data)
+                    is PlinthResult.AuthRequired -> {
+                        transientFlow.value = transientFlow.value.copy(showPinDialog = true)
+                    }
+                    is PlinthResult.ApiError -> {
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = res.message)
+                    }
+                    is PlinthResult.NetworkError -> {
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = res.message)
+                    }
+                }
+            } finally {
+                isTimerBusyFlow.value = false
+            }
+        }
+    }
+
+    fun clearTimerSessions() {
+        viewModelScope.launch {
+            executeTimerOp(successMessage = "Session history cleared") {
+                plinthRepo.clearTimerSessions()
+            }
+        }
+    }
+
+    fun setPlinthDisplayPage(page: String, wake: Boolean = true) {
+        viewModelScope.launch {
+            executeTimerOp(successMessage = "Switched Plinth display to ${page.replaceFirstChar { it.uppercase() }}") {
+                plinthRepo.setDisplayPage(page, wake)
+            }
+        }
+    }
+
+    private suspend fun executeTimerOp(
+        silent: Boolean = false,
+        successMessage: String? = null,
+        block: suspend () -> PlinthResult<*>
+    ) {
+        if (!silent) {
+            isTimerBusyFlow.value = true
+        }
+        try {
+            when (val result = block()) {
+                is PlinthResult.Success -> {
+                    transientFlow.value = transientFlow.value.copy(
+                        isOfflineStale = false,
+                        connectionError = null,
+                        feedbackMessage = successMessage ?: transientFlow.value.feedbackMessage
+                    )
+                }
+                is PlinthResult.AuthRequired -> {
+                    pendingRetryAction = block
+                    transientFlow.value = transientFlow.value.copy(
+                        showPinDialog = true,
+                        pinError = null
+                    )
+                }
+                is PlinthResult.ApiError -> {
+                    if (!silent) {
+                        transientFlow.value = transientFlow.value.copy(feedbackMessage = result.message)
+                    }
+                }
+                is PlinthResult.NetworkError -> {
+                    if (!silent) {
+                        transientFlow.value = transientFlow.value.copy(
+                            isOfflineStale = true,
+                            feedbackMessage = result.message
+                        )
+                    }
+                }
+            }
+        } finally {
+            if (!silent) {
+                isTimerBusyFlow.value = false
             }
         }
     }

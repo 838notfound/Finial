@@ -961,4 +961,143 @@ class PlinthApiClientTest {
         assertFalse((disconnectRes as PlinthResult.Success).data.signedIn)
         assertEquals("/api/v1/calendar/auth/disconnect", server.takeRequest().path)
     }
+
+    @Test
+    fun `config export and import endpoints handle plconf flags, merge mode, and validation`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody("""{"format":"plinth-config","formatVersion":1}""")
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"settingsRestored":true,"alarmsImported":3,"alarmMode":"merge","calendarOAuthRestored":true,"calendarSessionRestored":true,"calendarsRestored":2,"accountEmail":"user@example.com","warnings":["Root disabled on non-root device"]}"""
+            )
+        )
+
+        val exportRes = client.exportConfigRaw(
+            endpoint = endpoint,
+            pin = "1234",
+            includeSettings = true,
+            includeAlarms = true,
+            includeCalendarSession = false,
+            download = true
+        )
+        assertTrue(exportRes is PlinthResult.Success)
+        val exportReq = server.takeRequest()
+        assertEquals("GET", exportReq.method)
+        assertEquals(
+            "/api/v1/config?includeSettings=1&includeAlarms=1&includeCalendarSession=0&download=1",
+            exportReq.path
+        )
+
+        val importRes = client.importConfig(
+            endpoint = endpoint,
+            pin = "1234",
+            rawJson = """{"format":"plinth-config","formatVersion":1}""",
+            mode = "merge",
+            syncCalendar = false
+        )
+        assertTrue(importRes is PlinthResult.Success)
+        val summary = (importRes as PlinthResult.Success).data
+        assertTrue(summary.settingsRestored)
+        assertEquals(3, summary.alarmsImported)
+        assertEquals("merge", summary.alarmMode)
+        assertEquals(1, summary.warnings.size)
+        val importReq = server.takeRequest()
+        assertEquals("POST", importReq.method)
+        assertEquals("/api/v1/config?mode=merge&syncCalendar=0", importReq.path)
+
+        val badMode = client.importConfig(endpoint, null, "{}", mode = "overwrite")
+        assertTrue(badMode is PlinthResult.ApiError)
+        val badJson = client.importConfig(endpoint, null, "not-json")
+        assertTrue(badJson is PlinthResult.ApiError)
+    }
+
+    @Test
+    fun `timer, pomodoro, settings, sessions, and page switching endpoints parse and validate`() = runTest {
+        val snapJson = """
+            {
+              "mode": "pomodoro",
+              "status": "running",
+              "label": "Study",
+              "totalDurationMillis": 1500000,
+              "remainingMillis": 900000,
+              "remainingFormatted": "15:00",
+              "progress": 0.4,
+              "activeScheduleId": "sched_1",
+              "activeSegmentIndex": 0,
+              "activeSegment": {"id": "s1", "phase": "focus", "durationMinutes": 25, "label": "Focus"},
+              "activeTree": [{"id": "s1", "phase": "focus", "durationMinutes": 25, "label": "Focus"}],
+              "activeFormula": "25-(5)-25",
+              "savedPomodoroTree": [{"id": "s1", "phase": "focus", "durationMinutes": 25, "label": "Focus"}],
+              "savedPomodoroTotalMinutes": 55,
+              "savedFormula": "25-(5)-25",
+              "settings": {
+                "timerSoundUri": "builtin:timer_chime",
+                "pomodoroTransitionSoundUri": "builtin:pomodoro_transition",
+                "pomodoroCompleteSoundUri": "builtin:pomodoro_complete",
+                "timerVolumePercent": 80,
+                "pomodoroVolumePercent": 35,
+                "autoSwitchOnRemoteStart": true,
+                "pauseOnAlarm": false,
+                "autoStartPomodoroBreaks": true
+              },
+              "lastCompletedLabel": "",
+              "sessionCount": 2,
+              "currentPage": "timer"
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(snapJson))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"totalMinutes":30,"formula":"25-(5)","segments":[{"id":"f1","phase":"focus","durationMinutes":25,"label":"Focus"},{"id":"b1","phase":"break","durationMinutes":5,"label":"Break"}]}"""
+            )
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(snapJson))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"count":1,"sessions":[{"id":"rec1","kind":"standard","phase":"focus","label":"Tea","plannedDurationSeconds":300,"actualDurationSeconds":300,"startedAtMillis":1000,"endedAtMillis":301000,"outcome":"completed"}]}"""
+            )
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"page":"timer","wake":true}"""))
+
+        val getRes = client.getTimer(endpoint, "1234")
+        assertTrue(getRes is PlinthResult.Success)
+        val snap = (getRes as PlinthResult.Success).data
+        assertEquals("pomodoro", snap.mode)
+        assertEquals("running", snap.status)
+        assertEquals("25-(5)-25", snap.activeFormula)
+        assertEquals(2, snap.sessionCount)
+        assertEquals("/api/v1/timer", server.takeRequest().path)
+
+        val planRes = client.planPomodoro(endpoint, "1234", 30)
+        assertTrue(planRes is PlinthResult.Success)
+        assertEquals("25-(5)", (planRes as PlinthResult.Success).data.formula)
+        assertEquals("/api/v1/timer/pomodoro/plan", server.takeRequest().path)
+
+        val startRes = client.startStandardTimer(
+            endpoint, "1234",
+            PlinthStartStandardTimerRequest(hours = 0, minutes = 10, seconds = 0, label = "Tea")
+        )
+        assertTrue(startRes is PlinthResult.Success)
+        assertEquals("/api/v1/timer/standard/start", server.takeRequest().path)
+
+        val sessRes = client.getTimerSessions(endpoint, "1234")
+        assertTrue(sessRes is PlinthResult.Success)
+        assertEquals(1, (sessRes as PlinthResult.Success).data.count)
+        assertEquals("/api/v1/timer/sessions", server.takeRequest().path)
+
+        val pageRes = client.setDisplayPage(endpoint, "1234", "timer", wake = true)
+        assertTrue(pageRes is PlinthResult.Success)
+        assertEquals("timer", (pageRes as PlinthResult.Success).data)
+        assertEquals("/api/v1/ui/page", server.takeRequest().path)
+
+        assertTrue(
+            client.startStandardTimer(endpoint, null, PlinthStartStandardTimerRequest(0, 0, 0)) is PlinthResult.ApiError
+        )
+        assertTrue(client.planPomodoro(endpoint, null, 0) is PlinthResult.ApiError)
+        assertTrue(
+            client.patchTimerSettings(endpoint, null, PlinthPatchTimerSettingsRequest(timerVolumePercent = 2)) is PlinthResult.ApiError
+        )
+        assertTrue(client.setDisplayPage(endpoint, null, "invalid") is PlinthResult.ApiError)
+    }
 }

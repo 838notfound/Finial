@@ -1,5 +1,9 @@
 package com.finial.clock.ui.screens
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -77,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +90,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,9 +106,15 @@ import com.finial.clock.data.plinth.PlinthPatchWebServerSettings
 import com.finial.clock.domain.AmbientLightScale
 import com.finial.clock.domain.DaysMask
 import com.finial.clock.domain.PlinthAmbientLightReading
+import com.finial.clock.domain.PlinthConfigImportResult
 import com.finial.clock.domain.PlinthLightBlackoutSettings
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.finial.clock.ui.components.WeekdaySelector
 import com.finial.clock.ui.components.formatHourMinuteParts
 import com.finial.clock.ui.theme.tabular
@@ -132,6 +144,8 @@ fun PlinthSettingsScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbarHostState = remember { SnackbarHostState() }
     val itemPlacementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
@@ -143,6 +157,54 @@ fun PlinthSettingsScreen(
     var showSysfsDialog by remember { mutableStateOf(false) }
     var showDisableServerConfirm by remember { mutableStateOf(false) }
     var liveLightWatchEnabled by remember { mutableStateOf(false) }
+
+    var exportIncludeSettings by remember { mutableStateOf(true) }
+    var exportIncludeAlarms by remember { mutableStateOf(true) }
+    var exportIncludeCalendar by remember { mutableStateOf(true) }
+    var importAlarmMode by remember { mutableStateOf("replace") }
+    var importSyncCalendar by remember { mutableStateOf(true) }
+    var pendingConfigExport by remember { mutableStateOf<String?>(null) }
+
+    val exportConfigLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? ->
+        val raw = pendingConfigExport
+        pendingConfigExport = null
+        if (uri == null || raw == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(raw.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination file")
+                }
+            }
+            snackbarHostState.showSnackbar(
+                if (res.isSuccess) "Saved .plconf backup"
+                else (res.exceptionOrNull()?.message ?: "Failed to save .plconf backup")
+            )
+        }
+    }
+
+    val importConfigLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val readRes = withContext(Dispatchers.IO) {
+                readPlconfDocument(context, uri)
+            }
+            readRes.onSuccess { jsonText ->
+                viewModel.importConfigBackup(
+                    rawJson = jsonText,
+                    mode = importAlarmMode,
+                    syncCalendar = importSyncCalendar
+                )
+            }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Unable to read .plconf file")
+            }
+        }
+    }
 
     LaunchedEffect(uiState.endpoint?.key) {
         if (uiState.endpoint != null) {
@@ -1105,6 +1167,128 @@ fun PlinthSettingsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                item(key = "plinth_config_backup") {
+                    PlinthSectionCard(
+                        title = "Config backup & restore (.plconf)",
+                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Export or restore settings, alarms, and Google Calendar session as a portable .plconf bundle (max 4 MB). Backups include plaintext PIN and OAuth tokens when selected — store them privately.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        SettingsToggleRow(
+                            title = "Include settings",
+                            subtitle = "Clock, fonts, ambient mode, light blackout, alarms, web server",
+                            checked = exportIncludeSettings,
+                            onCheckedChange = { exportIncludeSettings = it }
+                        )
+                        SettingsToggleRow(
+                            title = "Include alarms",
+                            subtitle = "All saved alarms on Plinth",
+                            checked = exportIncludeAlarms,
+                            onCheckedChange = { exportIncludeAlarms = it }
+                        )
+                        SettingsToggleRow(
+                            title = "Include Google Calendar session",
+                            subtitle = "OAuth credentials, tokens, and cached calendars",
+                            checked = exportIncludeCalendar,
+                            onCheckedChange = { exportIncludeCalendar = it }
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Alarm import mode",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            ButtonGroup(
+                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "replace" to "Replace alarms",
+                                    "merge" to "Merge alarms"
+                                ).forEach { (modeKey, label) ->
+                                    toggleableItem(
+                                        checked = importAlarmMode == modeKey,
+                                        label = label,
+                                        onCheckedChange = { importAlarmMode = modeKey },
+                                        weight = 1f
+                                    )
+                                }
+                            }
+                        }
+                        SettingsToggleRow(
+                            title = "Sync calendar after import",
+                            subtitle = "Run Google Calendar sync when a session is restored",
+                            checked = importSyncCalendar,
+                            onCheckedChange = { importSyncCalendar = it }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.exportConfigBackup(
+                                        includeSettings = exportIncludeSettings,
+                                        includeAlarms = exportIncludeAlarms,
+                                        includeCalendarSession = exportIncludeCalendar
+                                    ) { rawJson ->
+                                        pendingConfigExport = rawJson
+                                        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")
+                                            .format(LocalDateTime.now())
+                                        exportConfigLauncher.launch("plinth-config-$stamp.plconf")
+                                    }
+                                },
+                                enabled = !uiState.isConfigBusy &&
+                                    (exportIncludeSettings || exportIncludeAlarms || exportIncludeCalendar),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Export .plconf", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { importConfigLauncher.launch(arrayOf("*/*")) },
+                                enabled = !uiState.isConfigBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("Import .plconf", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (uiState.isConfigBusy) {
+                            LinearWavyProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                        }
+                        uiState.lastConfigImportResult?.let { result ->
+                            ConfigImportSummaryBox(
+                                result = result,
+                                onDismiss = { viewModel.clearConfigImportResult() }
+                            )
                         }
                     }
                 }
@@ -2105,4 +2289,71 @@ private fun LightBlackoutSectionContent(
             onPatchLightBlackout(PlinthPatchLightBlackoutSettings(debounceSeconds = target))
         }
     )
+}
+
+@Composable
+private fun ConfigImportSummaryBox(
+    result: PlinthConfigImportResult,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Last import summary",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Dismiss")
+                }
+            }
+            Text(
+                text = buildString {
+                    append("Settings: ").append(if (result.settingsRestored) "restored" else "skipped")
+                    append(" · Alarms: ").append(result.alarmsImported).append(" (").append(result.alarmMode).append(")")
+                    if (result.calendarSessionRestored) {
+                        append(" · Calendar: ").append(result.accountEmail ?: "restored")
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            result.warnings.forEach { warn ->
+                Text(
+                    text = "Warning: $warn",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+private const val MAX_PLCONF_BYTES = 4 * 1024 * 1024
+
+private fun readPlconfDocument(context: Context, uri: Uri): Result<String> = runCatching {
+    val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+        input.readBytes()
+    } ?: error("Unable to open selected .plconf file")
+    if (bytes.size > MAX_PLCONF_BYTES) {
+        error("Selected .plconf file exceeds 4 MB limit")
+    }
+    val text = bytes.toString(Charsets.UTF_8).trim()
+    require(text.startsWith("{")) { "Selected file is not a valid .plconf JSON object" }
+    text
 }
