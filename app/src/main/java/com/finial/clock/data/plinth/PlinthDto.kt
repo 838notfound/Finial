@@ -19,6 +19,7 @@ import com.finial.clock.domain.PlinthMediaCommand
 import com.finial.clock.domain.PlinthMediaCommandsResponse
 import com.finial.clock.domain.PlinthMediaState
 import com.finial.clock.domain.PlinthNextAlarm
+import com.finial.clock.domain.PlinthPauseInterval
 import com.finial.clock.domain.PlinthPomodoroPlan
 import com.finial.clock.domain.PlinthPomodoroSegment
 import com.finial.clock.domain.PlinthRootProbeResult
@@ -904,6 +905,19 @@ data class PlinthTimerSnapshotDto(
 }
 
 @Serializable
+data class PlinthPauseIntervalDto(
+    val pausedAtMillis: Long = 0L,
+    val resumedAtMillis: Long? = null,
+    val durationSeconds: Int = 0
+) {
+    fun toDomain() = PlinthPauseInterval(
+        pausedAtMillis = pausedAtMillis,
+        resumedAtMillis = resumedAtMillis,
+        durationSeconds = durationSeconds.coerceAtLeast(0)
+    )
+}
+
+@Serializable
 data class PlinthTimerSessionRecordDto(
     val id: String = "",
     val kind: String = "standard",
@@ -911,35 +925,68 @@ data class PlinthTimerSessionRecordDto(
     val label: String = "",
     val plannedDurationSeconds: Int = 0,
     val actualDurationSeconds: Int = 0,
+    val elapsedWallSeconds: Int? = null,
     val startedAtMillis: Long = 0L,
     val endedAtMillis: Long = 0L,
     val outcome: String = "",
+    val skipped: Boolean? = null,
+    val skippedAtSeconds: Int? = null,
+    val remainingSecondsAtEnd: Int? = null,
+    val pauseCount: Int? = null,
+    val totalPausedSeconds: Int? = null,
+    val pauses: List<PlinthPauseIntervalDto> = emptyList(),
     val scheduleId: String = "",
     val segmentIndex: Int = 0,
     val totalSegments: Int = 1
 ) {
-    fun toDomain() = PlinthTimerSessionRecord(
-        id = id,
-        kind = kind,
-        phase = phase,
-        label = label,
-        plannedDurationSeconds = plannedDurationSeconds,
-        actualDurationSeconds = actualDurationSeconds,
-        startedAtMillis = startedAtMillis,
-        endedAtMillis = endedAtMillis,
-        outcome = outcome,
-        scheduleId = scheduleId,
-        segmentIndex = segmentIndex,
-        totalSegments = totalSegments
-    )
+    fun toDomain(): PlinthTimerSessionRecord {
+        val domainPauses = pauses.map { it.toDomain() }
+        val resolvedSkipped = skipped ?: (outcome == "skipped")
+        val resolvedSkippedAt = when {
+            skippedAtSeconds != null -> skippedAtSeconds
+            resolvedSkipped -> actualDurationSeconds
+            else -> null
+        }
+        val resolvedTotalPaused = totalPausedSeconds ?: domainPauses.sumOf { it.durationSeconds }
+        val resolvedPauseCount = pauseCount ?: domainPauses.size
+        val resolvedRemaining = remainingSecondsAtEnd ?: if (outcome == "completed") {
+            0
+        } else {
+            (plannedDurationSeconds - actualDurationSeconds).coerceAtLeast(0)
+        }
+        val resolvedWall = elapsedWallSeconds ?: (actualDurationSeconds + resolvedTotalPaused)
+        return PlinthTimerSessionRecord(
+            id = id,
+            kind = kind,
+            phase = phase,
+            label = label,
+            plannedDurationSeconds = plannedDurationSeconds,
+            actualDurationSeconds = actualDurationSeconds,
+            elapsedWallSeconds = resolvedWall,
+            startedAtMillis = startedAtMillis,
+            endedAtMillis = endedAtMillis,
+            outcome = outcome,
+            skipped = resolvedSkipped,
+            skippedAtSeconds = resolvedSkippedAt,
+            remainingSecondsAtEnd = resolvedRemaining,
+            pauseCount = resolvedPauseCount,
+            totalPausedSeconds = resolvedTotalPaused,
+            pauses = domainPauses,
+            scheduleId = scheduleId,
+            segmentIndex = segmentIndex,
+            totalSegments = totalSegments
+        )
+    }
 }
 
 @Serializable
 data class PlinthTimerSessionsResponseDto(
+    val schemaVersion: Int = 2,
     val count: Int = 0,
     val sessions: List<PlinthTimerSessionRecordDto> = emptyList()
 ) {
     fun toDomain() = PlinthTimerSessionsResponse(
+        schemaVersion = schemaVersion,
         count = count,
         sessions = sessions.map { it.toDomain() }
     )

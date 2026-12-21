@@ -135,6 +135,7 @@ fun TimerScreen(
     var draftTree by remember { mutableStateOf<List<PlinthPomodoroSegment>>(emptyList()) }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showCancelPomodoroConfirm by remember { mutableStateOf(false) }
     var localNowElapsed by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
 
     val exportSessionsLauncher = rememberLauncherForActivityResult(
@@ -513,7 +514,13 @@ fun TimerScreen(
                                         }
                                     }
                                     OutlinedButton(
-                                        onClick = { viewModel.resetTimer() },
+                                        onClick = {
+                                            if (timer.mode == "pomodoro" && isActive) {
+                                                showCancelPomodoroConfirm = true
+                                            } else {
+                                                viewModel.resetTimer()
+                                            }
+                                        },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(
@@ -522,7 +529,7 @@ fun TimerScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Reset")
+                                        Text(if (timer.mode == "pomodoro") "Cancel" else "Reset")
                                     }
                                 }
                             }
@@ -530,8 +537,10 @@ fun TimerScreen(
                     }
                 }
 
-                // New Timer / Pomodoro Planner
-                item(key = "timer_creator") {
+                // Hide mode selector / new session creator while a timer or Pomodoro is active (matches Plinth v1.3.1)
+                val isTimerOrPomodoroActive = timer.status == "running" || timer.status == "paused"
+                if (!isTimerOrPomodoroActive) {
+                    item(key = "timer_creator") {
                     TimerSectionCard(
                         title = "Start session",
                         modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
@@ -829,6 +838,7 @@ fun TimerScreen(
                         }
                     }
                 }
+                }
 
                 // Timer & Pomodoro Settings
                 item(key = "timer_settings") {
@@ -852,7 +862,7 @@ fun TimerScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "${sessions?.count ?: timer.sessionCount} recorded sessions on Plinth",
+                                text = "${sessions?.count ?: timer.sessionCount} recorded sessions in unified plinth-timer-sessions.json",
                                 style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -900,6 +910,31 @@ fun TimerScreen(
                 }
             }
         }
+    }
+
+    if (showCancelPomodoroConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCancelPomodoroConfirm = false },
+            title = { Text("Cancel active Pomodoro?") },
+            text = {
+                Text("Progress and pauses so far will still be saved to plinth-timer-sessions.json.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCancelPomodoroConfirm = false
+                        viewModel.resetTimer()
+                    }
+                ) {
+                    Text("Cancel session")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelPomodoroConfirm = false }) {
+                    Text("Keep running")
+                }
+            }
+        )
     }
 
     if (showClearConfirm) {
@@ -1203,11 +1238,17 @@ private fun TimerSessionRecordRow(
                         append(record.kind.replaceFirstChar { it.uppercase() })
                         append(" · ")
                         append(record.outcome.ifBlank { "recorded" })
+                        if (record.skipped && record.skippedAtSeconds != null) {
+                            append(" at ${record.skippedAtSeconds}s")
+                        }
+                        if (record.pauseCount > 0) {
+                            append(" · ${record.pauseCount} pause${if (record.pauseCount == 1) "" else "s"} (${record.totalPausedSeconds}s)")
+                        }
                         if (ts.isNotBlank()) append(" · $ts")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

@@ -1055,7 +1055,7 @@ class PlinthApiClientTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody(snapJson))
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
-                """{"count":1,"sessions":[{"id":"rec1","kind":"standard","phase":"focus","label":"Tea","plannedDurationSeconds":300,"actualDurationSeconds":300,"startedAtMillis":1000,"endedAtMillis":301000,"outcome":"completed"}]}"""
+                """{"schemaVersion":2,"count":1,"sessions":[{"id":"rec1","kind":"pomodoro","phase":"focus","label":"Deep work","plannedDurationSeconds":1500,"actualDurationSeconds":900,"elapsedWallSeconds":960,"startedAtMillis":1000,"endedAtMillis":961000,"outcome":"skipped","skipped":true,"skippedAtSeconds":900,"remainingSecondsAtEnd":600,"pauseCount":1,"totalPausedSeconds":60,"pauses":[{"pausedAtMillis":301000,"resumedAtMillis":361000,"durationSeconds":60}]}]}"""
             )
         )
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"page":"timer","wake":true}"""))
@@ -1083,7 +1083,17 @@ class PlinthApiClientTest {
 
         val sessRes = client.getTimerSessions(endpoint, "1234")
         assertTrue(sessRes is PlinthResult.Success)
-        assertEquals(1, (sessRes as PlinthResult.Success).data.count)
+        val sessBody = (sessRes as PlinthResult.Success).data
+        assertEquals(2, sessBody.schemaVersion)
+        assertEquals(1, sessBody.count)
+        val rec = sessBody.sessions.single()
+        assertTrue(rec.skipped)
+        assertEquals(900, rec.skippedAtSeconds)
+        assertEquals(960, rec.elapsedWallSeconds)
+        assertEquals(600, rec.remainingSecondsAtEnd)
+        assertEquals(1, rec.pauseCount)
+        assertEquals(60, rec.totalPausedSeconds)
+        assertEquals(1, rec.pauses.size)
         assertEquals("/api/v1/timer/sessions", server.takeRequest().path)
 
         val pageRes = client.setDisplayPage(endpoint, "1234", "timer", wake = true)

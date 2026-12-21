@@ -413,6 +413,13 @@ data class PlinthTimerSnapshot(
 }
 
 @Immutable
+data class PlinthPauseInterval(
+    val pausedAtMillis: Long = 0L,
+    val resumedAtMillis: Long? = null,
+    val durationSeconds: Int = 0
+)
+
+@Immutable
 data class PlinthTimerSessionRecord(
     val id: String = "",
     val kind: String = "standard",
@@ -420,9 +427,16 @@ data class PlinthTimerSessionRecord(
     val label: String = "",
     val plannedDurationSeconds: Int = 0,
     val actualDurationSeconds: Int = 0,
+    val elapsedWallSeconds: Int = actualDurationSeconds,
     val startedAtMillis: Long = 0L,
     val endedAtMillis: Long = 0L,
     val outcome: String = "",
+    val skipped: Boolean = false,
+    val skippedAtSeconds: Int? = null,
+    val remainingSecondsAtEnd: Int = 0,
+    val pauseCount: Int = 0,
+    val totalPausedSeconds: Int = 0,
+    val pauses: List<PlinthPauseInterval> = emptyList(),
     val scheduleId: String = "",
     val segmentIndex: Int = 0,
     val totalSegments: Int = 1
@@ -430,6 +444,7 @@ data class PlinthTimerSessionRecord(
 
 @Immutable
 data class PlinthTimerSessionsResponse(
+    val schemaVersion: Int = 2,
     val count: Int = 0,
     val sessions: List<PlinthTimerSessionRecord> = emptyList()
 )
