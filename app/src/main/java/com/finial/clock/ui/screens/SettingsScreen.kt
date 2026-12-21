@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.finial.clock.domain.ThemeMode
 import com.finial.clock.ui.components.BackgroundPermissionChecklist
+import com.finial.clock.ui.components.ConnectedOptionGroup
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -190,24 +191,15 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(text = "Theme", style = MaterialTheme.typography.titleSmall)
-                        ButtonGroup(
-                            overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(
+                        ConnectedOptionGroup(
+                            options = listOf(
                                 ThemeMode.SYSTEM to "System",
                                 ThemeMode.LIGHT to "Light",
                                 ThemeMode.DARK to "Dark"
-                            ).forEach { (mode, label) ->
-                                toggleableItem(
-                                    checked = settings.themeMode == mode,
-                                    label = label,
-                                    onCheckedChange = { viewModel.setThemeMode(mode) },
-                                    weight = 1f
-                                )
-                            }
-                        }
+                            ),
+                            selected = settings.themeMode,
+                            onSelect = { viewModel.setThemeMode(it) }
+                        )
                     }
 
                     Row(
@@ -326,20 +318,11 @@ fun SettingsScreen(
                             text = "Foreground status & alarm refresh",
                             style = MaterialTheme.typography.titleSmall
                         )
-                        ButtonGroup(
-                            overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(10, 15, 30).forEach { sec ->
-                                toggleableItem(
-                                    checked = settings.plinthPollingSeconds == sec,
-                                    label = "${sec}s",
-                                    onCheckedChange = { viewModel.setPlinthPollingSeconds(sec) },
-                                    weight = 1f
-                                )
-                            }
-                        }
+                        ConnectedOptionGroup(
+                            options = listOf(10, 15, 30).map { it to "${it}s" },
+                            selected = settings.plinthPollingSeconds,
+                            onSelect = { viewModel.setPlinthPollingSeconds(it) }
+                        )
 
                         if (uiState.endpoint != null) {
                             Row(

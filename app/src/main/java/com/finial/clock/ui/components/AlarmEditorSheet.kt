@@ -303,22 +303,11 @@ fun AlarmEditorSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                ButtonGroup(
-                    overflowIndicator = { menuState ->
-                        ButtonGroupDefaults.OverflowIndicator(menuState = menuState)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(5, 9, 10, 15, 20).forEach { mins ->
-                        toggleableItem(
-                            checked = snoozeMinutes == mins,
-                            label = "${mins}m",
-                            onCheckedChange = { snoozeMinutes = mins },
-                            weight = 1f
-                        )
-                    }
-                }
+                ConnectedOptionGroup(
+                    options = listOf(5, 9, 10, 15, 20).map { it to "${it}m" },
+                    selected = snoozeMinutes,
+                    onSelect = { snoozeMinutes = it }
+                )
             }
 
             Spacer(modifier = Modifier.height(4.dp))

@@ -84,6 +84,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -93,6 +94,8 @@ import com.finial.clock.domain.PlinthPomodoroSegment
 import com.finial.clock.domain.PlinthTimerSessionRecord
 import com.finial.clock.domain.PlinthTimerSettings
 import com.finial.clock.domain.formatCountdownMillis
+import com.finial.clock.ui.components.ConnectedOptionGroup
+import com.finial.clock.ui.components.WrappingOptionGroup
 import com.finial.clock.ui.theme.tabular
 import java.time.Instant
 import java.time.ZoneId
@@ -341,45 +344,6 @@ fun TimerScreen(
                     return@LazyColumn
                 }
 
-                // Remote Plinth display page switcher
-                item(key = "plinth_page_switcher") {
-                    TimerSectionCard(
-                        title = "Plinth display page",
-                        modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ButtonGroup(
-                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
-                                    "clock" to "Clock",
-                                    "timer" to "Timer",
-                                    "calendar" to "Calendar",
-                                    "media" to "Media"
-                                ).forEach { (pageKey, label) ->
-                                    toggleableItem(
-                                        checked = timer.currentPage == pageKey,
-                                        label = label,
-                                        onCheckedChange = {
-                                            if (timer.currentPage != pageKey) {
-                                                viewModel.setPlinthDisplayPage(pageKey, wake = true)
-                                            }
-                                        },
-                                        weight = 1f
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Hero active timer card
                 item(key = "active_timer_hero") {
                     val liveRemaining = timer.computeLiveRemainingMillis(localNowElapsed)
@@ -551,60 +515,38 @@ fun TimerScreen(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            ButtonGroup(
-                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
+                            ConnectedOptionGroup(
+                                options = listOf(
                                     "standard" to "Countdown",
                                     "pomodoro" to "Pomodoro"
-                                ).forEach { (key, label) ->
-                                    toggleableItem(
-                                        checked = selectedModeTab == key,
-                                        label = label,
-                                        onCheckedChange = { selectedModeTab = key },
-                                        weight = 1f
-                                    )
-                                }
-                            }
+                                ),
+                                selected = selectedModeTab,
+                                onSelect = { selectedModeTab = it }
+                            )
 
                             if (selectedModeTab == "standard") {
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(
-                                        Triple(0, 5, "5m"),
-                                        Triple(0, 10, "10m"),
-                                        Triple(0, 15, "15m"),
-                                        Triple(0, 25, "25m"),
-                                        Triple(0, 30, "30m"),
-                                        Triple(1, 0, "1h")
-                                    ).forEach { (h, m, label) ->
-                                        val selected = hoursInput == h.toString() &&
-                                            minutesInput == m.toString() &&
-                                            secondsInput == "0"
-                                        ToggleButton(
-                                            checked = selected,
-                                            onCheckedChange = {
-                                                hoursInput = h.toString()
-                                                minutesInput = m.toString()
-                                                secondsInput = "0"
-                                            },
-                                            modifier = Modifier.heightIn(min = 48.dp),
-                                            colors = ToggleButtonDefaults.colors(
-                                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        ) {
-                                            Text(label, maxLines = 1)
-                                        }
-                                    }
+                                val currentPresetKey = if (secondsInput == "0") {
+                                    "${hoursInput}:${minutesInput}"
+                                } else {
+                                    ""
                                 }
+                                WrappingOptionGroup(
+                                    options = listOf(
+                                        "0:5" to "5m",
+                                        "0:10" to "10m",
+                                        "0:15" to "15m",
+                                        "0:25" to "25m",
+                                        "0:30" to "30m",
+                                        "1:0" to "1h"
+                                    ),
+                                    selected = currentPresetKey,
+                                    onSelect = { key ->
+                                        val parts = key.split(":")
+                                        hoursInput = parts[0]
+                                        minutesInput = parts[1]
+                                        secondsInput = "0"
+                                    }
+                                )
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -668,27 +610,11 @@ fun TimerScreen(
                                     Text("Start countdown")
                                 }
                             } else {
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(30, 60, 90, 120, 130).forEach { mins ->
-                                        ToggleButton(
-                                            checked = pomodoroTotalInput == mins.toString(),
-                                            onCheckedChange = { pomodoroTotalInput = mins.toString() },
-                                            modifier = Modifier.heightIn(min = 48.dp),
-                                            colors = ToggleButtonDefaults.colors(
-                                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        ) {
-                                            Text("${mins}m", maxLines = 1)
-                                        }
-                                    }
-                                }
+                                WrappingOptionGroup(
+                                    options = listOf(30, 60, 90, 120, 130).map { it.toString() to "${it}m" },
+                                    selected = pomodoroTotalInput,
+                                    onSelect = { pomodoroTotalInput = it }
+                                )
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1019,9 +945,17 @@ private fun PomodoroSegmentRow(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                     checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                )
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
             ) {
-                Text(if (segment.phase == "break") "Break" else "Focus", maxLines = 1)
+                Text(
+                    text = if (segment.phase == "break") "Break" else "Focus",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
             }
             Spacer(modifier = Modifier.weight(1f))
             IconButton(

@@ -90,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import com.finial.clock.data.plinth.PlinthPatchCalendarSettings
 import com.finial.clock.data.plinth.PlinthPatchSettingsRequest
 import com.finial.clock.domain.PlinthCalendarInfo
+import com.finial.clock.ui.components.ConnectedOptionGroup
+import com.finial.clock.ui.components.WrappingOptionGroup
 import com.finial.clock.ui.theme.tabular
 import java.time.Instant
 import java.time.ZoneId
@@ -698,44 +700,23 @@ fun PlinthCalendarScreen(
                                     text = "Lookahead window",
                                     style = MaterialTheme.typography.titleSmall
                                 )
-                                val lookaheadOptions = listOf(
-                                    "7" to "7 days",
-                                    "14" to "14 days",
-                                    "30" to "30 days",
-                                    "60" to "60 days",
-                                    "month_end" to "Month end"
-                                )
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    lookaheadOptions.forEach { (value, label) ->
-                                        ToggleButton(
-                                            checked = calendarSettings.lookahead == value,
-                                            onCheckedChange = {
-                                                viewModel.patchDeviceSettings(
-                                                    PlinthPatchSettingsRequest(
-                                                        calendar = PlinthPatchCalendarSettings(lookahead = value)
-                                                    )
-                                                )
-                                            },
-                                            modifier = Modifier.heightIn(min = 48.dp),
-                                            colors = ToggleButtonDefaults.colors(
-                                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                WrappingOptionGroup(
+                                    options = listOf(
+                                        "7" to "7 days",
+                                        "14" to "14 days",
+                                        "30" to "30 days",
+                                        "60" to "60 days",
+                                        "month_end" to "Month end"
+                                    ),
+                                    selected = calendarSettings.lookahead,
+                                    onSelect = { value ->
+                                        viewModel.patchDeviceSettings(
+                                            PlinthPatchSettingsRequest(
+                                                calendar = PlinthPatchCalendarSettings(lookahead = value)
                                             )
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                        )
                                     }
-                                }
+                                )
                             }
 
                             Column(
@@ -748,33 +729,24 @@ fun PlinthCalendarScreen(
                                     text = "Background sync interval",
                                     style = MaterialTheme.typography.titleSmall
                                 )
-                                ButtonGroup(
-                                    overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    listOf(
+                                ConnectedOptionGroup(
+                                    options = listOf(
                                         0 to "Manual",
                                         30 to "30m",
                                         60 to "1h",
                                         180 to "3h"
-                                    ).forEach { (minutes, label) ->
-                                        toggleableItem(
-                                            checked = calendarSettings.syncIntervalMinutes == minutes,
-                                            label = label,
-                                            onCheckedChange = {
-                                                viewModel.patchDeviceSettings(
-                                                    PlinthPatchSettingsRequest(
-                                                        calendar = PlinthPatchCalendarSettings(
-                                                            syncIntervalMinutes = minutes
-                                                        )
-                                                    )
+                                    ),
+                                    selected = calendarSettings.syncIntervalMinutes,
+                                    onSelect = { minutes ->
+                                        viewModel.patchDeviceSettings(
+                                            PlinthPatchSettingsRequest(
+                                                calendar = PlinthPatchCalendarSettings(
+                                                    syncIntervalMinutes = minutes
                                                 )
-                                            },
-                                            weight = 1f
+                                            )
                                         )
                                     }
-                                }
+                                )
                             }
 
                             CalendarToggleRow(

@@ -108,6 +108,8 @@ import com.finial.clock.domain.DaysMask
 import com.finial.clock.domain.PlinthAmbientLightReading
 import com.finial.clock.domain.PlinthConfigImportResult
 import com.finial.clock.domain.PlinthLightBlackoutSettings
+import com.finial.clock.ui.components.ConnectedOptionGroup
+import com.finial.clock.ui.components.WrappingOptionGroup
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
@@ -462,31 +464,24 @@ fun PlinthSettingsScreen(
                                 text = "Accent color",
                                 style = MaterialTheme.typography.titleSmall
                             )
-                            ButtonGroup(
-                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
+                            WrappingOptionGroup(
+                                options = listOf(
                                     "teal" to "Teal",
                                     "amber" to "Amber",
                                     "blue_grey" to "Blue grey",
                                     "red" to "Red"
-                                ).forEach { (key, label) ->
-                                    toggleableItem(
-                                        checked = clock.accentColor == key,
-                                        label = label,
-                                        onCheckedChange = {
-                                            viewModel.patchDeviceSettings(
-                                                PlinthPatchSettingsRequest(
-                                                    clock = PlinthPatchClockSettings(accentColor = key)
-                                                )
+                                ),
+                                selected = clock.accentColor,
+                                onSelect = { key ->
+                                    if (clock.accentColor != key) {
+                                        viewModel.patchDeviceSettings(
+                                            PlinthPatchSettingsRequest(
+                                                clock = PlinthPatchClockSettings(accentColor = key)
                                             )
-                                        },
-                                        weight = 1f
-                                    )
+                                        )
+                                    }
                                 }
-                            }
+                            )
                         }
 
                         Column(
@@ -499,39 +494,19 @@ fun PlinthSettingsScreen(
                                 text = "Clock font",
                                 style = MaterialTheme.typography.titleSmall
                             )
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                CLOCK_FONT_OPTIONS.forEach { (key, label) ->
-                                    ToggleButton(
-                                        checked = clock.clockFont == key,
-                                        onCheckedChange = {
-                                            if (clock.clockFont != key) {
-                                                viewModel.patchDeviceSettings(
-                                                    PlinthPatchSettingsRequest(
-                                                        clock = PlinthPatchClockSettings(clockFont = key)
-                                                    )
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                        colors = ToggleButtonDefaults.colors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                            WrappingOptionGroup(
+                                options = CLOCK_FONT_OPTIONS,
+                                selected = clock.clockFont,
+                                onSelect = { key ->
+                                    if (clock.clockFont != key) {
+                                        viewModel.patchDeviceSettings(
+                                            PlinthPatchSettingsRequest(
+                                                clock = PlinthPatchClockSettings(clockFont = key)
+                                            )
                                         )
                                     }
                                 }
-                            }
+                            )
                         }
 
                         SettingsToggleRow(
@@ -720,29 +695,22 @@ fun PlinthSettingsScreen(
                                 text = "Non-root screen behavior",
                                 style = MaterialTheme.typography.titleSmall
                             )
-                            ButtonGroup(
-                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
+                            ConnectedOptionGroup(
+                                options = listOf(
                                     "black_screen" to "Black screen",
                                     "display_sleep" to "Display sleep"
-                                ).forEach { (key, label) ->
-                                    toggleableItem(
-                                        checked = ambient.nonRootBehavior == key,
-                                        label = label,
-                                        onCheckedChange = {
-                                            viewModel.patchDeviceSettings(
-                                                PlinthPatchSettingsRequest(
-                                                    ambient = PlinthPatchAmbientSettings(nonRootBehavior = key)
-                                                )
+                                ),
+                                selected = ambient.nonRootBehavior,
+                                onSelect = { key ->
+                                    if (ambient.nonRootBehavior != key) {
+                                        viewModel.patchDeviceSettings(
+                                            PlinthPatchSettingsRequest(
+                                                ambient = PlinthPatchAmbientSettings(nonRootBehavior = key)
                                             )
-                                        },
-                                        weight = 1f
-                                    )
+                                        )
+                                    }
                                 }
-                            }
+                            )
                         }
                     }
                 }
@@ -796,28 +764,21 @@ fun PlinthSettingsScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            ButtonGroup(
-                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                listOf(5, 9, 10, 15, 20, 30).forEach { mins ->
-                                    toggleableItem(
-                                        checked = alarms.defaultSnoozeMinutes == mins,
-                                        label = "${mins}m",
-                                        onCheckedChange = {
-                                            viewModel.patchDeviceSettings(
-                                                PlinthPatchSettingsRequest(
-                                                    alarms = PlinthPatchAlarmDefaultsSettings(
-                                                        defaultSnoozeMinutes = mins
-                                                    )
+                            ConnectedOptionGroup(
+                                options = listOf(5, 9, 10, 15, 20, 30).map { it to "${it}m" },
+                                selected = alarms.defaultSnoozeMinutes,
+                                onSelect = { mins ->
+                                    if (alarms.defaultSnoozeMinutes != mins) {
+                                        viewModel.patchDeviceSettings(
+                                            PlinthPatchSettingsRequest(
+                                                alarms = PlinthPatchAlarmDefaultsSettings(
+                                                    defaultSnoozeMinutes = mins
                                                 )
                                             )
-                                        },
-                                        weight = 1f
-                                    )
+                                        )
+                                    }
                                 }
-                            }
+                            )
                         }
 
                         Column(
@@ -845,12 +806,8 @@ fun PlinthSettingsScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
+                            WrappingOptionGroup(
+                                options = listOf(
                                     1 to "1m",
                                     2 to "2m",
                                     5 to "5m",
@@ -858,36 +815,20 @@ fun PlinthSettingsScreen(
                                     15 to "15m",
                                     30 to "30m",
                                     0 to "Never"
-                                ).forEach { (mins, label) ->
-                                    ToggleButton(
-                                        checked = alarms.autoDismissMinutes == mins,
-                                        onCheckedChange = {
-                                            if (alarms.autoDismissMinutes != mins) {
-                                                viewModel.patchDeviceSettings(
-                                                    PlinthPatchSettingsRequest(
-                                                        alarms = PlinthPatchAlarmDefaultsSettings(
-                                                            autoDismissMinutes = mins
-                                                        )
-                                                    )
+                                ),
+                                selected = alarms.autoDismissMinutes,
+                                onSelect = { mins ->
+                                    if (alarms.autoDismissMinutes != mins) {
+                                        viewModel.patchDeviceSettings(
+                                            PlinthPatchSettingsRequest(
+                                                alarms = PlinthPatchAlarmDefaultsSettings(
+                                                    autoDismissMinutes = mins
                                                 )
-                                            }
-                                        },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                        colors = ToggleButtonDefaults.colors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            )
                                         )
                                     }
                                 }
-                            }
+                            )
                         }
 
                         SettingsToggleRow(
@@ -1216,23 +1157,14 @@ fun PlinthSettingsScreen(
                                 text = "Alarm import mode",
                                 style = MaterialTheme.typography.titleSmall
                             )
-                            ButtonGroup(
-                                overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it) },
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
-                                    "replace" to "Replace alarms",
-                                    "merge" to "Merge alarms"
-                                ).forEach { (modeKey, label) ->
-                                    toggleableItem(
-                                        checked = importAlarmMode == modeKey,
-                                        label = label,
-                                        onCheckedChange = { importAlarmMode = modeKey },
-                                        weight = 1f
-                                    )
-                                }
-                            }
+                            ConnectedOptionGroup(
+                                options = listOf(
+                                    "replace" to "Replace",
+                                    "merge" to "Merge"
+                                ),
+                                selected = importAlarmMode,
+                                onSelect = { importAlarmMode = it }
+                            )
                         }
                         SettingsToggleRow(
                             title = "Sync calendar after import",

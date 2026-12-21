@@ -80,6 +80,7 @@ import com.finial.clock.domain.PlinthAlarm
 import com.finial.clock.domain.PlinthEndpoint
 import com.finial.clock.domain.PlinthStatus
 import com.finial.clock.domain.PlinthStatusMedia
+import com.finial.clock.ui.components.ConnectedOptionGroup
 import com.finial.clock.ui.components.formatEpochParts
 import com.finial.clock.ui.components.formatHourMinuteParts
 import com.finial.clock.ui.theme.tabular
@@ -237,6 +238,50 @@ fun PlinthScreen(
                                     fadeOutSpec = effectsSpec
                                 )
                             )
+                        }
+
+                        val currentPage = uiState.timerSnapshot?.currentPage
+                        if (currentPage != null) {
+                            item(key = "plinth_display_page_switcher") {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem(
+                                            fadeInSpec = effectsSpec,
+                                            placementSpec = itemPlacementSpec,
+                                            fadeOutSpec = effectsSpec
+                                        ),
+                                    shape = MaterialTheme.shapes.extraLarge,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Plinth display page",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        ConnectedOptionGroup(
+                                            options = listOf(
+                                                "clock" to "Clock",
+                                                "timer" to "Timer",
+                                                "calendar" to "Calendar",
+                                                "media" to "Media"
+                                            ),
+                                            selected = currentPage,
+                                            onSelect = { pageKey ->
+                                                if (currentPage != pageKey) {
+                                                    viewModel.setPlinthDisplayPage(pageKey, wake = true)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         val activeMedia = plinthStatus.media?.takeIf { it.active }
