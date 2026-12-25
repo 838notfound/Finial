@@ -1,0 +1,240 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 3,
+    "identityHash": "dc99e92f42bb073dd7f3dfda9df55e60",
+    "entities": [
+      {
+        "tableName": "cached_plinth_alarms",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `endpointKey` TEXT NOT NULL, `hour` INTEGER NOT NULL, `minute` INTEGER NOT NULL, `enabled` INTEGER NOT NULL, `daysMask` INTEGER NOT NULL, `daysSummary` TEXT NOT NULL, `label` TEXT NOT NULL, `ringtoneUri` TEXT, `ringtoneTitle` TEXT, `vibrate` INTEGER NOT NULL, `snoozeMinutes` INTEGER NOT NULL, `volumeRamp` INTEGER NOT NULL, `skippedDatesCsv` TEXT NOT NULL, `skippedSummary` TEXT NOT NULL, `nextTriggerMillis` INTEGER, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endpointKey",
+            "columnName": "endpointKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hour",
+            "columnName": "hour",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "minute",
+            "columnName": "minute",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "enabled",
+            "columnName": "enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "daysMask",
+            "columnName": "daysMask",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "daysSummary",
+            "columnName": "daysSummary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "label",
+            "columnName": "label",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ringtoneUri",
+            "columnName": "ringtoneUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ringtoneTitle",
+            "columnName": "ringtoneTitle",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "vibrate",
+            "columnName": "vibrate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "snoozeMinutes",
+            "columnName": "snoozeMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "volumeRamp",
+            "columnName": "volumeRamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "skippedDatesCsv",
+            "columnName": "skippedDatesCsv",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "skippedSummary",
+            "columnName": "skippedSummary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextTriggerMillis",
+            "columnName": "nextTriggerMillis",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "cached_plinth_status",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`endpointKey` TEXT NOT NULL, `app` TEXT NOT NULL, `appVersion` TEXT NOT NULL, `apiVersion` INTEGER NOT NULL, `serverPort` INTEGER NOT NULL, `deviceTimeMillis` INTEGER NOT NULL, `syncedAtElapsedRealtimeMillis` INTEGER NOT NULL, `timezone` TEXT NOT NULL, `use24Hour` INTEGER NOT NULL, `accentColor` TEXT NOT NULL, `defaultSnoozeMinutes` INTEGER NOT NULL, `defaultVolumeRamp` INTEGER NOT NULL, `authRequired` INTEGER NOT NULL, `allFilesGranted` INTEGER NOT NULL, `soundsFolder` TEXT NOT NULL, `nextAlarmId` INTEGER, `nextAlarmTriggerMillis` INTEGER, `nextAlarmIsSnooze` INTEGER, `nextAlarmLabel` TEXT, PRIMARY KEY(`endpointKey`))",
+        "fields": [
+          {
+            "fieldPath": "endpointKey",
+            "columnName": "endpointKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "app",
+            "columnName": "app",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "appVersion",
+            "columnName": "appVersion",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "apiVersion",
+            "columnName": "apiVersion",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "serverPort",
+            "columnName": "serverPort",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deviceTimeMillis",
+            "columnName": "deviceTimeMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncedAtElapsedRealtimeMillis",
+            "columnName": "syncedAtElapsedRealtimeMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timezone",
+            "columnName": "timezone",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "use24Hour",
+            "columnName": "use24Hour",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accentColor",
+            "columnName": "accentColor",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultSnoozeMinutes",
+            "columnName": "defaultSnoozeMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultVolumeRamp",
+            "columnName": "defaultVolumeRamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authRequired",
+            "columnName": "authRequired",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "allFilesGranted",
+            "columnName": "allFilesGranted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "soundsFolder",
+            "columnName": "soundsFolder",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextAlarmId",
+            "columnName": "nextAlarmId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "nextAlarmTriggerMillis",
+            "columnName": "nextAlarmTriggerMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "nextAlarmIsSnooze",
+            "columnName": "nextAlarmIsSnooze",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "nextAlarmLabel",
+            "columnName": "nextAlarmLabel",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "endpointKey"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'dc99e92f42bb073dd7f3dfda9df55e60')"
+    ]
+  }
+}

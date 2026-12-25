@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Keyboard
@@ -56,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
 
 data class AlarmEditorInitialData(
     val isEditing: Boolean,
@@ -68,7 +71,9 @@ data class AlarmEditorInitialData(
     val ringtoneTitle: String? = null,
     val vibrate: Boolean,
     val snoozeMinutes: Int,
-    val volumeRamp: Boolean
+    val volumeRamp: Boolean,
+    val skippedDates: List<String> = emptyList(),
+    val skippedSummary: String = ""
 )
 
 data class AlarmEditorResult(
@@ -80,7 +85,8 @@ data class AlarmEditorResult(
     val ringtoneUri: String? = null,
     val vibrate: Boolean,
     val snoozeMinutes: Int,
-    val volumeRamp: Boolean
+    val volumeRamp: Boolean,
+    val skippedDates: List<String> = emptyList()
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -88,6 +94,8 @@ data class AlarmEditorResult(
 fun AlarmEditorSheet(
     initial: AlarmEditorInitialData,
     use24Hour: Boolean,
+    plinthZone: ZoneId = ZoneId.systemDefault(),
+    referenceNowMillis: Long = System.currentTimeMillis(),
     onDismissRequest: () -> Unit,
     onSave: (AlarmEditorResult) -> Unit,
     onOpenSoundPicker: ((AlarmEditorInitialData) -> Unit)? = null,
@@ -108,6 +116,8 @@ fun AlarmEditorSheet(
     var vibrate by rememberSaveable { mutableStateOf(initial.vibrate) }
     var snoozeMinutes by rememberSaveable { mutableIntStateOf(initial.snoozeMinutes.coerceIn(1, 60)) }
     var volumeRamp by rememberSaveable { mutableStateOf(initial.volumeRamp) }
+    var skippedDates by rememberSaveable { mutableStateOf(ArrayList(initial.skippedDates)) }
+    var showSkipDatesDialog by remember { mutableStateOf(false) }
     var splitMenuExpanded by remember { mutableStateOf(false) }
 
     fun buildDraft(): AlarmEditorInitialData = initial.copy(
@@ -117,7 +127,8 @@ fun AlarmEditorSheet(
         label = label.trim().take(80),
         vibrate = vibrate,
         snoozeMinutes = snoozeMinutes.coerceIn(1, 60),
-        volumeRamp = volumeRamp
+        volumeRamp = volumeRamp,
+        skippedDates = skippedDates.toList()
     )
 
     fun buildResult(enabledOverride: Boolean): AlarmEditorResult = AlarmEditorResult(
@@ -129,7 +140,8 @@ fun AlarmEditorSheet(
         ringtoneUri = initial.ringtoneUri,
         vibrate = vibrate,
         snoozeMinutes = snoozeMinutes.coerceIn(1, 60),
-        volumeRamp = volumeRamp
+        volumeRamp = volumeRamp,
+        skippedDates = skippedDates.toList()
     )
 
     ModalBottomSheet(
@@ -263,6 +275,61 @@ fun AlarmEditorSheet(
                 }
             }
 
+            // Skip / delay dates override (Plinth v1.3.4)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showSkipDatesDialog = true },
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainer
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EventBusy,
+                        contentDescription = null,
+                        tint = if (skippedDates.isNotEmpty()) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Skip or delay dates",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        val skipDesc = when {
+                            skippedDates.isEmpty() -> "No dates skipped"
+                            skippedDates == initial.skippedDates && initial.skippedSummary.isNotBlank() ->
+                                "Skipping: ${initial.skippedSummary}"
+                            skippedDates.size == 1 -> "Skipping ${skippedDates.first()}"
+                            else -> "Skipping ${skippedDates.size} dates"
+                        }
+                        Text(
+                            text = skipDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (skippedDates.isNotEmpty()) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "Choose dates to skip",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
@@ -363,6 +430,27 @@ fun AlarmEditorSheet(
                 )
             }
         }
+    }
+
+    if (showSkipDatesDialog) {
+        val nowZoned = Instant.ofEpochMilli(referenceNowMillis).atZone(plinthZone)
+        val timeParts = formatHourMinuteParts(timePickerState.hour, timePickerState.minute, use24Hour)
+        val timeText = "${timeParts.digits}${timeParts.amPm?.let { " $it" } ?: ""}"
+        AlarmSkipDatesDialog(
+            alarmLabel = label.trim().ifEmpty { "Alarm" },
+            alarmTimeText = timeText,
+            daysMask = daysMask,
+            today = nowZoned.toLocalDate(),
+            alarmHour = timePickerState.hour,
+            alarmMinute = timePickerState.minute,
+            currentTime = nowZoned.toLocalTime(),
+            initialSkippedDates = skippedDates,
+            onDismissRequest = { showSkipDatesDialog = false },
+            onConfirm = { picked ->
+                skippedDates = ArrayList(picked)
+                showSkipDatesDialog = false
+            }
+        )
     }
 }
 

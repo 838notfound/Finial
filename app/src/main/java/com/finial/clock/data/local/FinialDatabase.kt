@@ -12,7 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedPlinthAlarmEntity::class,
         CachedPlinthStatusEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class FinialDatabase : RoomDatabase() {
@@ -31,6 +31,13 @@ abstract class FinialDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_plinth_alarms ADD COLUMN skippedDatesCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE cached_plinth_alarms ADD COLUMN skippedSummary TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: FinialDatabase? = null
 
@@ -40,7 +47,7 @@ abstract class FinialDatabase : RoomDatabase() {
                     context.applicationContext,
                     FinialDatabase::class.java,
                     DB_NAME
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
         }
     }

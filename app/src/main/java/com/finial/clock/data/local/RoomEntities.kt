@@ -23,6 +23,8 @@ data class CachedPlinthAlarmEntity(
     val vibrate: Boolean,
     val snoozeMinutes: Int,
     val volumeRamp: Boolean,
+    val skippedDatesCsv: String = "",
+    val skippedSummary: String = "",
     val nextTriggerMillis: Long?
 )
 
@@ -64,6 +66,11 @@ fun CachedPlinthAlarmEntity.toDomain(): PlinthAlarm = PlinthAlarm(
     vibrate = vibrate,
     snoozeMinutes = snoozeMinutes,
     volumeRamp = volumeRamp,
+    skippedDates = skippedDatesCsv
+        .split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() },
+    skippedSummary = skippedSummary,
     nextTriggerMillis = nextTriggerMillis
 )
 
@@ -81,6 +88,8 @@ fun PlinthAlarm.toCachedEntity(endpointKey: String): CachedPlinthAlarmEntity = C
     vibrate = vibrate,
     snoozeMinutes = snoozeMinutes,
     volumeRamp = volumeRamp,
+    skippedDatesCsv = skippedDates.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(","),
+    skippedSummary = skippedSummary,
     nextTriggerMillis = nextTriggerMillis
 )
 

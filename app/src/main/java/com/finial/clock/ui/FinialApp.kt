@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.AlarmOff
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -70,6 +71,7 @@ import com.finial.clock.ui.screens.PlinthSettingsScreen
 import com.finial.clock.ui.screens.PlinthViewModel
 import com.finial.clock.ui.screens.SettingsScreen
 import com.finial.clock.ui.screens.TimerScreen
+import java.time.ZoneId
 
 enum class FinialDestination(
     val route: String,
@@ -153,6 +155,12 @@ fun FinialApp(
         FinialDestination.TIMERS -> when {
             !isConnected -> Triple(Icons.Rounded.Router, "Connect to Plinth") {
                 plinthViewModel.openConnectionSheet()
+            }
+            activeTimer?.status == "completed" && activeTimer.isRinging -> Triple(
+                Icons.Rounded.AlarmOff,
+                "Dismiss timer"
+            ) {
+                plinthViewModel.dismissRingingTimer()
             }
             activeTimer?.status == "running" -> Triple(Icons.Rounded.Pause, "Pause timer") {
                 plinthViewModel.pauseTimer()
@@ -391,9 +399,16 @@ fun FinialApp(
 
     val editorData = plinthUiState.editorData
     if (editorData != null && !plinthUiState.isEditorSuspendedForSoundPicker) {
+        val plinthZone = plinthUiState.status?.timezone?.let {
+            runCatching { ZoneId.of(it) }.getOrNull()
+        } ?: ZoneId.systemDefault()
+        val serverNow = plinthUiState.status?.estimatedServerNowMillis(plinthUiState.elapsedRealtimeMillis)
+            ?: System.currentTimeMillis()
         AlarmEditorSheet(
             initial = editorData,
             use24Hour = plinthUse24Hour,
+            plinthZone = plinthZone,
+            referenceNowMillis = serverNow,
             onDismissRequest = { plinthViewModel.dismissEditor() },
             onOpenSoundPicker = if (isConnected) {
                 { draft ->

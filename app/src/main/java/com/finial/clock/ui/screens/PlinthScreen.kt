@@ -28,8 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.MusicNote
@@ -64,6 +66,9 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -80,10 +85,12 @@ import com.finial.clock.domain.PlinthAlarm
 import com.finial.clock.domain.PlinthEndpoint
 import com.finial.clock.domain.PlinthStatus
 import com.finial.clock.domain.PlinthStatusMedia
+import com.finial.clock.ui.components.AlarmSkipDatesDialog
 import com.finial.clock.ui.components.ConnectedOptionGroup
 import com.finial.clock.ui.components.formatEpochParts
 import com.finial.clock.ui.components.formatHourMinuteParts
 import com.finial.clock.ui.theme.tabular
+import java.time.Instant
 import java.time.ZoneId
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -106,6 +113,7 @@ fun PlinthScreen(
     val plinthZone = plinthStatus?.timezone?.let {
         runCatching { ZoneId.of(it) }.getOrNull()
     } ?: ZoneId.systemDefault()
+    var skipDialogAlarm by remember { mutableStateOf<PlinthAlarm?>(null) }
 
     Scaffold(
         modifier = modifier
@@ -346,6 +354,7 @@ fun PlinthScreen(
                                 use24Hour = plinthUse24Hour,
                                 onClick = { viewModel.openEditPlinthAlarmEditor(alarm) },
                                 onToggle = { enabled -> viewModel.toggleAlarm(alarm.id, enabled) },
+                                onEditSkipDates = { skipDialogAlarm = alarm },
                                 onDelete = { viewModel.deleteAlarm(alarm.id) },
                                 modifier = Modifier.animateItem(placementSpec = itemPlacementSpec)
                             )
@@ -354,6 +363,30 @@ fun PlinthScreen(
                 }
             }
         }
+    }
+
+    val targetSkipAlarm = skipDialogAlarm
+    if (targetSkipAlarm != null) {
+        val serverNow = plinthStatus?.estimatedServerNowMillis(uiState.elapsedRealtimeMillis)
+            ?: System.currentTimeMillis()
+        val nowZoned = Instant.ofEpochMilli(serverNow).atZone(plinthZone)
+        val timeParts = formatHourMinuteParts(targetSkipAlarm.hour, targetSkipAlarm.minute, plinthUse24Hour)
+        val timeText = "${timeParts.digits}${timeParts.amPm?.let { " $it" } ?: ""}"
+        AlarmSkipDatesDialog(
+            alarmLabel = targetSkipAlarm.displayLabel,
+            alarmTimeText = timeText,
+            daysMask = targetSkipAlarm.daysMask,
+            today = nowZoned.toLocalDate(),
+            alarmHour = targetSkipAlarm.hour,
+            alarmMinute = targetSkipAlarm.minute,
+            currentTime = nowZoned.toLocalTime(),
+            initialSkippedDates = targetSkipAlarm.skippedDates,
+            onDismissRequest = { skipDialogAlarm = null },
+            onConfirm = { picked ->
+                viewModel.updateAlarmSkippedDates(targetSkipAlarm.id, picked)
+                skipDialogAlarm = null
+            }
+        )
     }
 }
 
@@ -702,6 +735,7 @@ private fun PlinthAlarmCard(
     use24Hour: Boolean,
     onClick: () -> Unit,
     onToggle: (Boolean) -> Unit,
+    onEditSkipDates: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -797,30 +831,88 @@ private fun PlinthAlarmCard(
                     }
                 }
 
+                val hasSkipped = alarm.skippedSummary.isNotBlank() || alarm.skippedDates.isNotEmpty()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .graphicsLayer { alpha = contentAlpha.value },
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = alarm.ringtoneDescription,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (alarm.nextTriggerMillis != null) {
-                        Text(
-                            text = "· ${NextAlarmCalculator.formatCountdown(alarm.nextTriggerMillis, serverNow)}",
-                            style = MaterialTheme.typography.labelSmall.tabular(),
-                            color = MaterialTheme.colorScheme.primary
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            text = alarm.ringtoneDescription,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (alarm.nextTriggerMillis != null) {
+                            Text(
+                                text = "· ${NextAlarmCalculator.formatCountdown(alarm.nextTriggerMillis, serverNow)}",
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onEditSkipDates,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EventBusy,
+                            contentDescription = "Skip or delay alarm dates",
+                            tint = if (hasSkipped) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+                if (hasSkipped) {
+                    val skipLabel = alarm.skippedSummary.ifBlank {
+                        if (alarm.skippedDates.size == 1) alarm.skippedDates.first()
+                        else "${alarm.skippedDates.size} dates"
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .graphicsLayer { alpha = contentAlpha.value }
+                            .clickable(onClick = onEditSkipDates),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.tertiaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EventBusy,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Text(
+                                text = "Skipping: $skipLabel",
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

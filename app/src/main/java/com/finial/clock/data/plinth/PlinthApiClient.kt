@@ -24,6 +24,7 @@ import com.finial.clock.domain.PlinthTimerSettings
 import com.finial.clock.domain.PlinthTimerSnapshot
 import java.io.IOException
 import java.net.URLEncoder
+import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -149,11 +150,13 @@ class PlinthApiClient(
             days = request.days,
             daysMask = request.daysMask,
             snoozeMinutes = request.snoozeMinutes,
-            ringtoneUri = if (request.includeRingtoneUri) request.ringtoneUri else null
+            ringtoneUri = if (request.includeRingtoneUri) request.ringtoneUri else null,
+            skippedDates = request.skippedDates
         )?.let { return it }
 
         val sanitized = request.copy(
-            label = request.label?.trim()?.take(MAX_LABEL_LENGTH)
+            label = request.label?.trim()?.take(MAX_LABEL_LENGTH),
+            skippedDates = request.skippedDates?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()?.sorted()
         )
         val payload = encodeWithExplicitNull(
             baseObj = json.encodeToJsonElement(sanitized).jsonObject,
@@ -189,11 +192,13 @@ class PlinthApiClient(
             days = request.days,
             daysMask = request.daysMask,
             snoozeMinutes = request.snoozeMinutes,
-            ringtoneUri = if (request.includeRingtoneUri) request.ringtoneUri else null
+            ringtoneUri = if (request.includeRingtoneUri) request.ringtoneUri else null,
+            skippedDates = request.skippedDates
         )?.let { return it }
 
         val sanitized = request.copy(
-            label = request.label?.trim()?.take(MAX_LABEL_LENGTH)
+            label = request.label?.trim()?.take(MAX_LABEL_LENGTH),
+            skippedDates = request.skippedDates?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()?.sorted()
         )
         val payload = encodeWithExplicitNull(
             baseObj = json.encodeToJsonElement(sanitized).jsonObject,
@@ -1114,7 +1119,8 @@ class PlinthApiClient(
         days: List<String>?,
         daysMask: Int?,
         snoozeMinutes: Int?,
-        ringtoneUri: String?
+        ringtoneUri: String?,
+        skippedDates: List<String>?
     ): PlinthResult.ApiError? {
         if (hour != null && hour !in 0..23) {
             return PlinthResult.ApiError(400, "validation_error", "'hour' must be 0..23")
@@ -1144,6 +1150,27 @@ class PlinthApiClient(
                     "validation_error",
                     "'ringtoneUri' must be null, empty (silent), content://, file://, or file path"
                 )
+            }
+        }
+        if (skippedDates != null) {
+            val cleaned = skippedDates.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            if (cleaned.size > MAX_SKIPPED_DATES) {
+                return PlinthResult.ApiError(
+                    400,
+                    "validation_error",
+                    "'skippedDates' cannot exceed $MAX_SKIPPED_DATES entries"
+                )
+            }
+            for (rawDate in cleaned) {
+                val validIso = ISO_DATE_REGEX.matches(rawDate) &&
+                    runCatching { LocalDate.parse(rawDate) }.isSuccess
+                if (!validIso) {
+                    return PlinthResult.ApiError(
+                        400,
+                        "validation_error",
+                        "Invalid skipped date '$rawDate'; expected YYYY-MM-DD"
+                    )
+                }
             }
         }
         return null
@@ -1363,6 +1390,8 @@ class PlinthApiClient(
         private const val MAX_ARTWORK_BYTES = 384 * 1024
         private const val MAX_SOUND_UPLOAD_BYTES = 15 * 1024 * 1024
         private const val MAX_LABEL_LENGTH = 80
+        private const val MAX_SKIPPED_DATES = 365
+        private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
         private const val MIN_POMODORO_MINUTES = 1
         private const val MAX_POMODORO_MINUTES = 720
         private val VALID_CONFIG_MODES = setOf("replace", "merge")

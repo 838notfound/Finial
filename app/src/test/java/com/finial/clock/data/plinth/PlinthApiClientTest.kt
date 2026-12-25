@@ -1110,4 +1110,131 @@ class PlinthApiClientTest {
         )
         assertTrue(client.setDisplayPage(endpoint, null, "invalid") is PlinthResult.ApiError)
     }
+
+    @Test
+    fun `alarm skippedDates and skippedSummary parse, update, clear, and validate`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "id": 4,
+                  "hour": 7,
+                  "minute": 30,
+                  "enabled": true,
+                  "daysMask": 31,
+                  "days": ["MON","TUE","WED","THU","FRI"],
+                  "daysSummary": "Weekdays",
+                  "label": "Work",
+                  "ringtoneUri": null,
+                  "vibrate": true,
+                  "snoozeMinutes": 9,
+                  "volumeRamp": true,
+                  "skippedDates": ["2026-12-26", "2026-12-25", "2026-12-25"],
+                  "skippedSummary": "Dec 25\u2013Dec 26",
+                  "nextTriggerMillis": 1766887200000
+                }
+                """.trimIndent()
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "id": 4,
+                  "hour": 7,
+                  "minute": 30,
+                  "enabled": true,
+                  "daysMask": 31,
+                  "days": ["MON","TUE","WED","THU","FRI"],
+                  "daysSummary": "Weekdays",
+                  "label": "Work",
+                  "ringtoneUri": null,
+                  "vibrate": true,
+                  "snoozeMinutes": 9,
+                  "volumeRamp": true,
+                  "skippedDates": [],
+                  "skippedSummary": "",
+                  "nextTriggerMillis": 1766714400000
+                }
+                """.trimIndent()
+            )
+        )
+
+        val patchRes = client.updateAlarm(
+            endpoint = endpoint,
+            pin = "1234",
+            alarmId = 4,
+            request = PlinthUpdateAlarmRequest(skippedDates = listOf("2026-12-26", "2026-12-25"))
+        )
+        assertTrue(patchRes is PlinthResult.Success)
+        val alarm = (patchRes as PlinthResult.Success).data
+        assertEquals(listOf("2026-12-25", "2026-12-26"), alarm.skippedDates)
+        assertEquals("Dec 25\u2013Dec 26", alarm.skippedSummary)
+        val patchReq = server.takeRequest()
+        assertEquals("PATCH", patchReq.method)
+        assertEquals("""{"skippedDates":["2026-12-25","2026-12-26"]}""", patchReq.body.readUtf8())
+
+        val clearRes = client.updateAlarm(
+            endpoint = endpoint,
+            pin = "1234",
+            alarmId = 4,
+            request = PlinthUpdateAlarmRequest(skippedDates = emptyList())
+        )
+        assertTrue(clearRes is PlinthResult.Success)
+        assertTrue((clearRes as PlinthResult.Success).data.skippedDates.isEmpty())
+        assertEquals("", clearRes.data.skippedSummary)
+        val clearReq = server.takeRequest()
+        assertEquals("""{"skippedDates":[]}""", clearReq.body.readUtf8())
+
+        val invalidDate = client.updateAlarm(
+            endpoint = endpoint,
+            pin = null,
+            alarmId = 4,
+            request = PlinthUpdateAlarmRequest(skippedDates = listOf("25-12-2026"))
+        )
+        assertTrue(invalidDate is PlinthResult.ApiError)
+        assertEquals("validation_error", (invalidDate as PlinthResult.ApiError).errorCode)
+
+        val tooMany = (1..366).map { offset ->
+            java.time.LocalDate.of(2026, 1, 1).plusDays(offset.toLong()).toString()
+        }
+        val overflowRes = client.createAlarm(
+            endpoint = endpoint,
+            pin = null,
+            request = PlinthCreateAlarmRequest(hour = 7, minute = 0, skippedDates = tooMany)
+        )
+        assertTrue(overflowRes is PlinthResult.ApiError)
+        assertEquals("validation_error", (overflowRes as PlinthResult.ApiError).errorCode)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `timer snapshot parses isRinging and reset dismisses completed ringing timer`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"mode":"standard","status":"completed","isRinging":true,"label":"Tea","totalDurationMillis":300000,"remainingMillis":0,"remainingFormatted":"00:00","progress":1.0,"lastCompletedLabel":"Tea","currentPage":"timer"}"""
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"mode":"standard","status":"idle","isRinging":false,"label":"","totalDurationMillis":0,"remainingMillis":0,"remainingFormatted":"00:00","progress":0.0,"lastCompletedLabel":"Tea","currentPage":"timer"}"""
+            )
+        )
+
+        val ringingRes = client.getTimer(endpoint, "1234")
+        assertTrue(ringingRes is PlinthResult.Success)
+        val ringing = (ringingRes as PlinthResult.Success).data
+        assertEquals("completed", ringing.status)
+        assertTrue(ringing.isRinging)
+        assertEquals("/api/v1/timer", server.takeRequest().path)
+
+        val dismissRes = client.resetTimer(endpoint, "1234")
+        assertTrue(dismissRes is PlinthResult.Success)
+        val dismissed = (dismissRes as PlinthResult.Success).data
+        assertEquals("idle", dismissed.status)
+        assertFalse(dismissed.isRinging)
+        val resetReq = server.takeRequest()
+        assertEquals("POST", resetReq.method)
+        assertEquals("/api/v1/timer/reset", resetReq.path)
+    }
 }

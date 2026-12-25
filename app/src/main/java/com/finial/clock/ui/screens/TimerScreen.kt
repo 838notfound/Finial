@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AlarmOff
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Pause
@@ -350,6 +351,8 @@ fun TimerScreen(
                     val liveProgress = timer.computeLiveProgress(localNowElapsed)
                     val isRunning = timer.status == "running"
                     val isPaused = timer.status == "paused"
+                    val isRinging = timer.isRinging
+                    val isCompletedRinging = timer.status == "completed" && isRinging
                     val isActive = isRunning || isPaused
                     Surface(
                         modifier = Modifier
@@ -393,24 +396,38 @@ fun TimerScreen(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                     )
                                 }
-                                Text(
-                                    text = timer.status.replaceFirstChar { it.uppercase() },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (isRinging) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.errorContainer
+                                    ) {
+                                        Text(
+                                            text = "Ringing",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = timer.status.replaceFirstChar { it.uppercase() },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
 
                             Box(contentAlignment = Alignment.Center) {
                                 CircularWavyProgressIndicator(
                                     progress = { if (timer.totalDurationMillis > 0L) liveProgress else 0f },
                                     modifier = Modifier.size(184.dp),
-                                    color = if (isRunning) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        isRinging -> MaterialTheme.colorScheme.error
+                                        isRunning -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    amplitude = { if (isRunning) 0.35f else 0f }
+                                    amplitude = { if (isRunning || isRinging) 0.35f else 0f }
                                 )
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
@@ -444,7 +461,20 @@ fun TimerScreen(
                                 )
                             }
 
-                            if (isActive) {
+                            if (isCompletedRinging) {
+                                Button(
+                                    onClick = { viewModel.dismissRingingTimer() },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AlarmOff,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Dismiss")
+                                }
+                            } else if (isActive) {
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)

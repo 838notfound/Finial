@@ -127,6 +127,8 @@ data class PlinthAlarmDto(
     val vibrate: Boolean = true,
     val snoozeMinutes: Int = 9,
     val volumeRamp: Boolean = true,
+    val skippedDates: List<String> = emptyList(),
+    val skippedSummary: String = "",
     val nextTriggerMillis: Long? = null
 ) {
     fun toDomain(): PlinthAlarm = PlinthAlarm(
@@ -143,6 +145,8 @@ data class PlinthAlarmDto(
         vibrate = vibrate,
         snoozeMinutes = snoozeMinutes.coerceIn(1, 60),
         volumeRamp = volumeRamp,
+        skippedDates = skippedDates.map { it.trim() }.filter { it.isNotEmpty() }.distinct().sorted(),
+        skippedSummary = skippedSummary.trim(),
         nextTriggerMillis = nextTriggerMillis
     )
 }
@@ -159,6 +163,7 @@ data class PlinthCreateAlarmRequest(
     val vibrate: Boolean? = null,
     val snoozeMinutes: Int? = null,
     val volumeRamp: Boolean? = null,
+    val skippedDates: List<String>? = null,
     @Transient
     val includeRingtoneUri: Boolean = false
 )
@@ -175,6 +180,7 @@ data class PlinthUpdateAlarmRequest(
     val vibrate: Boolean? = null,
     val snoozeMinutes: Int? = null,
     val volumeRamp: Boolean? = null,
+    val skippedDates: List<String>? = null,
     @Transient
     val includeRingtoneUri: Boolean = false
 )
@@ -862,6 +868,7 @@ data class PlinthTimerSettingsDto(
 data class PlinthTimerSnapshotDto(
     val mode: String = "standard",
     val status: String = "idle",
+    val isRinging: Boolean = false,
     val label: String = "",
     val totalDurationMillis: Long = 0L,
     val remainingMillis: Long = 0L,
@@ -883,6 +890,7 @@ data class PlinthTimerSnapshotDto(
     fun toDomain(syncedAtElapsedRealtimeMillis: Long) = PlinthTimerSnapshot(
         mode = mode.trim().lowercase(Locale.US).ifBlank { "standard" },
         status = status.trim().lowercase(Locale.US).ifBlank { "idle" },
+        isRinging = isRinging,
         label = label,
         totalDurationMillis = totalDurationMillis.coerceAtLeast(0L),
         remainingMillis = remainingMillis.coerceAtLeast(0L),

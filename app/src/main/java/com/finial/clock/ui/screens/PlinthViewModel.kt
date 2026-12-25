@@ -543,7 +543,9 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
                 ringtoneTitle = alarm.ringtoneDescription,
                 vibrate = alarm.vibrate,
                 snoozeMinutes = alarm.snoozeMinutes,
-                volumeRamp = alarm.volumeRamp
+                volumeRamp = alarm.volumeRamp,
+                skippedDates = alarm.skippedDates,
+                skippedSummary = alarm.skippedSummary
             ),
             suspendedForSoundPicker = false
         )
@@ -599,6 +601,12 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
                             vibrate = result.vibrate,
                             snoozeMinutes = result.snoozeMinutes,
                             volumeRamp = result.volumeRamp,
+                            skippedDates = result.skippedDates
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .distinct()
+                                .sorted()
+                                .takeIf { it.isNotEmpty() },
                             includeRingtoneUri = true
                         )
                     )
@@ -617,10 +625,36 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
                             vibrate = result.vibrate,
                             snoozeMinutes = result.snoozeMinutes,
                             volumeRamp = result.volumeRamp,
+                            skippedDates = result.skippedDates
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .distinct()
+                                .sorted(),
                             includeRingtoneUri = true
                         )
                     )
                 }
+            }
+        }
+    }
+
+    fun updateAlarmSkippedDates(alarmId: Int, skippedDates: List<String>) {
+        val normalized = skippedDates
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sorted()
+        val msg = when {
+            normalized.isEmpty() -> "Cleared skipped dates"
+            normalized.size == 1 -> "Skipping 1 date on Plinth"
+            else -> "Skipping ${normalized.size} dates on Plinth"
+        }
+        viewModelScope.launch {
+            executeSync(successMessage = msg) {
+                plinthRepo.updateAlarm(
+                    alarmId = alarmId,
+                    request = PlinthUpdateAlarmRequest(skippedDates = normalized)
+                )
             }
         }
     }
@@ -1197,6 +1231,14 @@ class PlinthViewModel(application: Application) : AndroidViewModel(application) 
     fun resetTimer() {
         viewModelScope.launch {
             executeTimerOp(successMessage = "Timer reset") {
+                plinthRepo.resetTimer().also { plinthRepo.refreshTimerSessions() }
+            }
+        }
+    }
+
+    fun dismissRingingTimer() {
+        viewModelScope.launch {
+            executeTimerOp(successMessage = "Timer dismissed") {
                 plinthRepo.resetTimer().also { plinthRepo.refreshTimerSessions() }
             }
         }

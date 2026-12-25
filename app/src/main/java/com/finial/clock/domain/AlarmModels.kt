@@ -17,6 +17,8 @@ data class PlinthAlarm(
     val vibrate: Boolean,
     val snoozeMinutes: Int,
     val volumeRamp: Boolean,
+    val skippedDates: List<String> = emptyList(),
+    val skippedSummary: String = "",
     val nextTriggerMillis: Long?
 ) {
     val displayLabel: String
@@ -375,6 +377,7 @@ data class PlinthTimerSettings(
 data class PlinthTimerSnapshot(
     val mode: String = "standard",
     val status: String = "idle",
+    val isRinging: Boolean = false,
     val label: String = "",
     val totalDurationMillis: Long = 0L,
     val remainingMillis: Long = 0L,
