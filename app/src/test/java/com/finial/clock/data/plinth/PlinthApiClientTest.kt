@@ -1237,4 +1237,112 @@ class PlinthApiClientTest {
         assertEquals("POST", resetReq.method)
         assertEquals("/api/v1/timer/reset", resetReq.path)
     }
+
+    @Test
+    fun `settings parses variable fontAxes and supportedFontAxes and validates patches`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "clock": {
+                    "use24Hour": false,
+                    "showSeconds": false,
+                    "accentColor": "teal",
+                    "clockFont": "google_sans_flex",
+                    "applyFontToDate": true,
+                    "fontAxes": {
+                      "google_sans_flex": { "wght": 450, "wdth": 110, "ROND": 60, "slnt": -2.5 },
+                      "montserrat": { "wght": 700, "ital": 1 }
+                    },
+                    "supportedFontAxes": {
+                      "google_sans_flex": [
+                        { "tag": "wght", "label": "Weight", "min": 1, "max": 1000, "default": 300, "step": 5, "isToggle": false },
+                        { "tag": "slnt", "label": "Slant", "min": -10, "max": 0, "default": 0, "step": 0.5, "isToggle": false }
+                      ],
+                      "montserrat": [
+                        { "tag": "wght", "label": "Weight", "min": 100, "max": 900, "default": 300, "step": 10, "isToggle": false },
+                        { "tag": "ital", "label": "Italic", "min": 0, "max": 1, "default": 0, "step": 1, "isToggle": true }
+                      ]
+                    },
+                    "burnInShift": true,
+                    "deskBrightness": 50
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "clock": {
+                    "clockFont": "montserrat",
+                    "fontAxes": { "montserrat": { "wght": 600, "ital": 1 } }
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val getRes = client.getSettings(endpoint, "1234")
+        assertTrue(getRes is PlinthResult.Success)
+        val clock = (getRes as PlinthResult.Success).data.clock
+        assertEquals("google_sans_flex", clock.clockFont)
+        assertEquals(450f, clock.fontAxes["google_sans_flex"]?.get("wght"))
+        assertEquals(-2.5f, clock.fontAxes["google_sans_flex"]?.get("slnt"))
+        assertEquals(2, clock.axesFor("google_sans_flex").size)
+        assertEquals(1, server.takeRequest().let { if (it.path == "/api/v1/settings") 1 else 0 })
+
+        val patchRes = client.patchSettings(
+            endpoint = endpoint,
+            pin = "1234",
+            request = PlinthPatchSettingsRequest(
+                clock = PlinthPatchClockSettings(
+                    clockFont = "montserrat",
+                    fontAxes = mapOf("montserrat" to mapOf("wght" to 600f, "ital" to 1f))
+                )
+            )
+        )
+        assertTrue(patchRes is PlinthResult.Success)
+        val patchBody = server.takeRequest().body.readUtf8()
+        assertTrue(patchBody.contains("\"clockFont\":\"montserrat\""))
+        assertTrue(patchBody.contains("\"fontAxes\""))
+
+        // Reject unsupported static font in fontAxes
+        val staticFontErr = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(
+                clock = PlinthPatchClockSettings(fontAxes = mapOf("rubik" to mapOf("wght" to 400f)))
+            )
+        )
+        assertTrue(staticFontErr is PlinthResult.ApiError)
+
+        // Reject unsupported axis tag
+        val badAxisErr = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(
+                clock = PlinthPatchClockSettings(fontAxes = mapOf("montserrat" to mapOf("wdth" to 100f)))
+            )
+        )
+        assertTrue(badAxisErr is PlinthResult.ApiError)
+
+        // Reject out-of-range value
+        val rangeErr = client.patchSettings(
+            endpoint, null,
+            PlinthPatchClockSettings(fontAxes = mapOf("google_sans_flex" to mapOf("slnt" to -15f))).let {
+                PlinthPatchSettingsRequest(clock = it)
+            }
+        )
+        assertTrue(rangeErr is PlinthResult.ApiError)
+
+        // Reject non-finite value
+        val nanErr = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(
+                clock = PlinthPatchClockSettings(fontAxes = mapOf("default" to mapOf("wght" to Float.NaN)))
+            )
+        )
+        assertTrue(nanErr is PlinthResult.ApiError)
+        assertEquals(2, server.requestCount)
+    }
 }

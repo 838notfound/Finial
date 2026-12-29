@@ -1,5 +1,6 @@
 package com.finial.clock.data.plinth
 
+import com.finial.clock.domain.ClockVariableFontSpec
 import com.finial.clock.domain.DaysMask
 import com.finial.clock.domain.PlinthAlarm
 import com.finial.clock.domain.PlinthAmbientLightReading
@@ -1210,8 +1211,44 @@ class PlinthApiClient(
                 return PlinthResult.ApiError(
                     400,
                     "validation_error",
-                    "'clock.clockFont' must be default, barlow_condensed, roboto_mono, rubik, roboto_slab, space_grotesk, or inter"
+                    "'clock.clockFont' must be default, google_sans_flex, montserrat, barlow_condensed, roboto_mono, rubik, roboto_slab, space_grotesk, or inter"
                 )
+            }
+            if (clock.fontAxes != null) {
+                for ((rawFontKey, axisMap) in clock.fontAxes) {
+                    val fontKey = rawFontKey.trim().lowercase(Locale.US)
+                    val specs = ClockVariableFontSpec.axesFor(fontKey)
+                    if (specs.isEmpty()) {
+                        return PlinthResult.ApiError(
+                            400,
+                            "validation_error",
+                            "'clock.fontAxes.$fontKey' does not support variable axes (supported: default, google_sans_flex, inter, montserrat)"
+                        )
+                    }
+                    val specMap = specs.associateBy { it.tag }
+                    for ((tag, value) in axisMap) {
+                        val spec = specMap[tag]
+                            ?: return PlinthResult.ApiError(
+                                400,
+                                "validation_error",
+                                "Unsupported axis '$tag' for font '$fontKey'"
+                            )
+                        if (!value.isFinite()) {
+                            return PlinthResult.ApiError(
+                                400,
+                                "validation_error",
+                                "'clock.fontAxes.$fontKey.$tag' must be a finite number"
+                            )
+                        }
+                        if (value < spec.min - 0.001f || value > spec.max + 0.001f) {
+                            return PlinthResult.ApiError(
+                                400,
+                                "validation_error",
+                                "'clock.fontAxes.$fontKey.$tag' must be ${spec.formatNumeric(spec.min)}..${spec.formatNumeric(spec.max)}"
+                            )
+                        }
+                    }
+                }
             }
             if (clock.deskBrightness != null && clock.deskBrightness !in 1..100) {
                 return PlinthResult.ApiError(400, "validation_error", "'clock.deskBrightness' must be 1..100")
@@ -1400,6 +1437,8 @@ class PlinthApiClient(
         private val VALID_ACCENTS = setOf("teal", "amber", "blue_grey", "red")
         private val VALID_CLOCK_FONTS = setOf(
             "default",
+            "google_sans_flex",
+            "montserrat",
             "barlow_condensed",
             "roboto_mono",
             "rubik",

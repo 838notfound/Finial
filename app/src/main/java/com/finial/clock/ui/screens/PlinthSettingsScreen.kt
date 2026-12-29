@@ -104,9 +104,11 @@ import com.finial.clock.data.plinth.PlinthPatchRootSettings
 import com.finial.clock.data.plinth.PlinthPatchSettingsRequest
 import com.finial.clock.data.plinth.PlinthPatchWebServerSettings
 import com.finial.clock.domain.AmbientLightScale
+import com.finial.clock.domain.ClockVariableFontSpec
 import com.finial.clock.domain.DaysMask
 import com.finial.clock.domain.PlinthAmbientLightReading
 import com.finial.clock.domain.PlinthConfigImportResult
+import com.finial.clock.domain.PlinthFontAxisSpec
 import com.finial.clock.domain.PlinthLightBlackoutSettings
 import com.finial.clock.ui.components.ConnectedOptionGroup
 import com.finial.clock.ui.components.WrappingOptionGroup
@@ -129,6 +131,8 @@ private enum class AmbientTimeTarget {
 
 private val CLOCK_FONT_OPTIONS = listOf(
     "default" to "Roboto (Default)",
+    "google_sans_flex" to "Google Sans Flex",
+    "montserrat" to "Montserrat",
     "barlow_condensed" to "Barlow Condensed",
     "roboto_mono" to "Roboto Mono",
     "rubik" to "Rubik",
@@ -502,6 +506,38 @@ fun PlinthSettingsScreen(
                                         viewModel.patchDeviceSettings(
                                             PlinthPatchSettingsRequest(
                                                 clock = PlinthPatchClockSettings(clockFont = key)
+                                            )
+                                        )
+                                    }
+                                }
+                            )
+                            VariableFontAxesPanel(
+                                fontKey = clock.clockFont,
+                                axes = clock.axesFor(clock.clockFont),
+                                currentOverrides = clock.fontAxes[clock.clockFont].orEmpty(),
+                                onUpdateAxis = { tag, value ->
+                                    val updatedFontMap = LinkedHashMap<String, Float>(
+                                        clock.fontAxes[clock.clockFont].orEmpty()
+                                    )
+                                    updatedFontMap[tag] = value
+                                    viewModel.patchDeviceSettings(
+                                        PlinthPatchSettingsRequest(
+                                            clock = PlinthPatchClockSettings(
+                                                fontAxes = mapOf(clock.clockFont to updatedFontMap)
+                                            )
+                                        )
+                                    )
+                                },
+                                onResetAxes = {
+                                    val defaults = ClockVariableFontSpec.defaultValuesFor(
+                                        clock.axesFor(clock.clockFont)
+                                    )
+                                    if (defaults.isNotEmpty()) {
+                                        viewModel.patchDeviceSettings(
+                                            PlinthPatchSettingsRequest(
+                                                clock = PlinthPatchClockSettings(
+                                                    fontAxes = mapOf(clock.clockFont to defaults)
+                                                )
                                             )
                                         )
                                     }
@@ -2273,6 +2309,170 @@ private fun ConfigImportSummaryBox(
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun VariableFontAxesPanel(
+    fontKey: String,
+    axes: List<PlinthFontAxisSpec>,
+    currentOverrides: Map<String, Float>,
+    onUpdateAxis: (String, Float) -> Unit,
+    onResetAxes: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val hasCustom = remember(axes, currentOverrides) {
+        ClockVariableFontSpec.hasCustomValues(axes, currentOverrides)
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Variable font axes",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                TextButton(
+                    onClick = onResetAxes,
+                    enabled = hasCustom,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Reset axes")
+                }
+            }
+
+            if (axes.isEmpty()) {
+                Text(
+                    text = "This static font has no adjustable variable axes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                )
+            } else {
+                axes.forEach { axis ->
+                    val currentValue = axis.clamp(currentOverrides[axis.tag] ?: axis.defaultValue)
+                    if (axis.isToggle) {
+                        SettingsToggleRow(
+                            title = "${axis.label} (${axis.tag})",
+                            subtitle = "Apply ${axis.label.lowercase(java.util.Locale.US)} style on Plinth",
+                            checked = currentValue >= 0.5f,
+                            onCheckedChange = { checked ->
+                                onUpdateAxis(axis.tag, if (checked) 1f else 0f)
+                            }
+                        )
+                    } else {
+                        FontAxisSliderRow(
+                            fontKey = fontKey,
+                            axis = axis,
+                            currentValue = currentValue,
+                            onCommitValue = { snapped -> onUpdateAxis(axis.tag, snapped) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FontAxisSliderRow(
+    fontKey: String,
+    axis: PlinthFontAxisSpec,
+    currentValue: Float,
+    onCommitValue: (Float) -> Unit
+) {
+    val span = (axis.max - axis.min).coerceAtLeast(0.001f)
+    val serverFraction = ((currentValue - axis.min) / span).coerceIn(0f, 1f)
+    var isDragging by remember(fontKey, axis.tag) { mutableStateOf(false) }
+    val sliderState = remember(fontKey, axis.tag, axis.min, axis.max) {
+        SliderState(value = serverFraction)
+    }
+
+    LaunchedEffect(serverFraction, isDragging) {
+        if (!isDragging) {
+            sliderState.value = serverFraction
+        }
+    }
+
+    val rawDisplay = axis.min + (sliderState.value * span)
+    val snappedDisplay = axis.clamp(rawDisplay)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${axis.label} (${axis.tag})",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = axis.formatNumeric(snappedDisplay),
+                style = MaterialTheme.typography.titleSmallEmphasized.tabular(),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        val interaction = remember { MutableInteractionSource() }
+        Slider(
+            state = sliderState,
+            onValueChange = { fraction ->
+                isDragging = true
+                sliderState.value = fraction
+            },
+            onValueChangeFinished = {
+                val target = axis.clamp(axis.min + (sliderState.value * span))
+                sliderState.value = ((target - axis.min) / span).coerceIn(0f, 1f)
+                isDragging = false
+                if (kotlin.math.abs(target - currentValue) >= 0.01f) {
+                    onCommitValue(target)
+                }
+            },
+            interactionSource = interaction,
+            modifier = Modifier.fillMaxWidth(),
+            thumb = {
+                SliderDefaults.Thumb(
+                    interactionSource = interaction,
+                    modifier = Modifier.height(28.dp)
+                )
+            },
+            track = { state ->
+                LinearWavyProgressIndicator(
+                    progress = { state.coercedValueAsFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    amplitude = { 0f }
+                )
+            }
+        )
     }
 }
 

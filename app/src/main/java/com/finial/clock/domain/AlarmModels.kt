@@ -140,9 +140,21 @@ data class PlinthClockSettings(
     val accentColor: String = "teal",
     val clockFont: String = "default",
     val applyFontToDate: Boolean = false,
+    val fontAxes: Map<String, Map<String, Float>> = emptyMap(),
+    val supportedFontAxes: Map<String, List<PlinthFontAxisSpec>> = emptyMap(),
     val burnInShift: Boolean = true,
     val deskBrightness: Int = 50
-)
+) {
+    fun axesFor(fontKey: String): List<PlinthFontAxisSpec> {
+        val normalized = fontKey.trim().lowercase(java.util.Locale.US).ifBlank { "default" }
+        val serverSpecs = supportedFontAxes[normalized]
+        return if (!serverSpecs.isNullOrEmpty()) {
+            serverSpecs
+        } else {
+            ClockVariableFontSpec.axesFor(normalized)
+        }
+    }
+}
 
 @Immutable
 data class PlinthCalendarSettings(

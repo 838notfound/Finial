@@ -15,6 +15,7 @@ import com.finial.clock.domain.PlinthCalendarSyncResult
 import com.finial.clock.domain.PlinthClockSettings
 import com.finial.clock.domain.PlinthConfigImportResult
 import com.finial.clock.domain.PlinthDeviceSettings
+import com.finial.clock.domain.PlinthFontAxisSpec
 import com.finial.clock.domain.PlinthMediaCommand
 import com.finial.clock.domain.PlinthMediaCommandsResponse
 import com.finial.clock.domain.PlinthMediaState
@@ -305,24 +306,69 @@ data class PlinthPostMediaCommandResponseDto(
 // --- Device Settings DTOs (§8A) ---
 
 @Serializable
+data class PlinthFontAxisSpecDto(
+    val tag: String = "",
+    val label: String = "",
+    val min: Float = 0f,
+    val max: Float = 1f,
+    val default: Float = 0f,
+    val step: Float = 1f,
+    val isToggle: Boolean = false
+) {
+    fun toDomain(): PlinthFontAxisSpec? {
+        val cleanTag = tag.trim()
+        if (cleanTag.isEmpty() || !min.isFinite() || !max.isFinite() || max < min) return null
+        val safeDefault = if (default.isFinite()) default.coerceIn(min, max) else min
+        val safeStep = if (step.isFinite() && step > 0f) step else 1f
+        return PlinthFontAxisSpec(
+            tag = cleanTag,
+            label = label.trim().ifEmpty { cleanTag },
+            min = min,
+            max = max,
+            defaultValue = safeDefault,
+            step = safeStep,
+            isToggle = isToggle
+        )
+    }
+}
+
+@Serializable
 data class PlinthClockSettingsDto(
     val use24Hour: Boolean = false,
     val showSeconds: Boolean = false,
     val accentColor: String = "teal",
     val clockFont: String = "default",
     val applyFontToDate: Boolean = false,
+    val fontAxes: Map<String, Map<String, Float>> = emptyMap(),
+    val supportedFontAxes: Map<String, List<PlinthFontAxisSpecDto>> = emptyMap(),
     val burnInShift: Boolean = true,
     val deskBrightness: Int = 50
 ) {
-    fun toDomain() = PlinthClockSettings(
-        use24Hour = use24Hour,
-        showSeconds = showSeconds,
-        accentColor = accentColor,
-        clockFont = clockFont.trim().lowercase(Locale.US).ifBlank { "default" },
-        applyFontToDate = applyFontToDate,
-        burnInShift = burnInShift,
-        deskBrightness = deskBrightness.coerceIn(1, 100)
-    )
+    fun toDomain(): PlinthClockSettings {
+        val normalizedSupported = supportedFontAxes.entries.associate { (fontKey, list) ->
+            fontKey.trim().lowercase(Locale.US) to list.mapNotNull { it.toDomain() }
+        }.filterValues { it.isNotEmpty() }
+
+        val normalizedAxes = fontAxes.entries.mapNotNull { (fontKey, axisMap) ->
+            val key = fontKey.trim().lowercase(Locale.US)
+            val cleaned = axisMap.entries.mapNotNull { (tag, value) ->
+                if (!value.isFinite()) null else tag.trim() to value
+            }.toMap()
+            if (key.isEmpty() || cleaned.isEmpty()) null else key to cleaned
+        }.toMap()
+
+        return PlinthClockSettings(
+            use24Hour = use24Hour,
+            showSeconds = showSeconds,
+            accentColor = accentColor,
+            clockFont = clockFont.trim().lowercase(Locale.US).ifBlank { "default" },
+            applyFontToDate = applyFontToDate,
+            fontAxes = normalizedAxes,
+            supportedFontAxes = normalizedSupported,
+            burnInShift = burnInShift,
+            deskBrightness = deskBrightness.coerceIn(1, 100)
+        )
+    }
 }
 
 @Serializable
@@ -513,6 +559,7 @@ data class PlinthPatchClockSettings(
     val accentColor: String? = null,
     val clockFont: String? = null,
     val applyFontToDate: Boolean? = null,
+    val fontAxes: Map<String, Map<String, Float>>? = null,
     val burnInShift: Boolean? = null,
     val deskBrightness: Int? = null
 )
