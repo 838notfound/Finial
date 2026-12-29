@@ -143,7 +143,11 @@ data class PlinthClockSettings(
     val fontAxes: Map<String, Map<String, Float>> = emptyMap(),
     val supportedFontAxes: Map<String, List<PlinthFontAxisSpec>> = emptyMap(),
     val burnInShift: Boolean = true,
-    val deskBrightness: Int = 50
+    val autoBrightness: Boolean = false,
+    val deskBrightness: Int = 50,
+    val mediaPrioritizePage: Boolean = true,
+    val roundedCorners: Boolean = true,
+    val cornerRadiusDp: Int = 6
 ) {
     fun axesFor(fontKey: String): List<PlinthFontAxisSpec> {
         val normalized = fontKey.trim().lowercase(java.util.Locale.US).ifBlank { "default" }
@@ -164,7 +168,9 @@ data class PlinthCalendarSettings(
     val includeUndatedTasks: Boolean = true,
     val weekStartMonday: Boolean = true,
     val syncIntervalMinutes: Int = 60,
-    val hiddenCalendarIds: List<String> = emptyList()
+    val hiddenCalendarIds: List<String> = emptyList(),
+    val idleTimeoutEnabled: Boolean = true,
+    val idleTimeoutSeconds: Int = 15
 )
 
 @Immutable

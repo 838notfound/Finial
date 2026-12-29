@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +60,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -97,6 +101,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -801,6 +806,110 @@ fun PlinthCalendarScreen(
                                     )
                                 }
                             )
+
+                            CalendarToggleRow(
+                                title = "Auto-return from Calendar",
+                                subtitle = "Return to Clock after idling on Calendar with no interaction",
+                                checked = calendarSettings.idleTimeoutEnabled,
+                                onCheckedChange = { checked ->
+                                    viewModel.patchDeviceSettings(
+                                        PlinthPatchSettingsRequest(
+                                            calendar = PlinthPatchCalendarSettings(idleTimeoutEnabled = checked)
+                                        )
+                                    )
+                                }
+                            )
+
+                            val timeoutMin = 5
+                            val timeoutMax = 120
+                            val timeoutSpan = (timeoutMax - timeoutMin).toFloat()
+                            val timeoutFraction = ((calendarSettings.idleTimeoutSeconds - timeoutMin) / timeoutSpan)
+                                .coerceIn(0f, 1f)
+                            var draggingTimeout by remember { mutableStateOf(false) }
+                            val timeoutState = remember { SliderState(value = timeoutFraction) }
+                            LaunchedEffect(timeoutFraction, draggingTimeout) {
+                                if (!draggingTimeout) {
+                                    timeoutState.value = timeoutFraction
+                                }
+                            }
+                            val displayedTimeoutSec = ((timeoutState.value * timeoutSpan).roundToInt() + timeoutMin)
+                                .coerceIn(timeoutMin, timeoutMax)
+                            val timeoutEnabled = calendarSettings.idleTimeoutEnabled
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Calendar idle timeout",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (timeoutEnabled) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                    Text(
+                                        text = "${displayedTimeoutSec}s",
+                                        style = MaterialTheme.typography.titleSmallEmphasized.tabular(),
+                                        color = if (timeoutEnabled) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                                val timeoutInteraction = remember { MutableInteractionSource() }
+                                Slider(
+                                    state = timeoutState,
+                                    enabled = timeoutEnabled,
+                                    onValueChange = { frac ->
+                                        draggingTimeout = true
+                                        timeoutState.value = frac
+                                    },
+                                    onValueChangeFinished = {
+                                        val target = ((timeoutState.value * timeoutSpan).roundToInt() + timeoutMin)
+                                            .coerceIn(timeoutMin, timeoutMax)
+                                        draggingTimeout = false
+                                        if (target != calendarSettings.idleTimeoutSeconds) {
+                                            viewModel.patchDeviceSettings(
+                                                PlinthPatchSettingsRequest(
+                                                    calendar = PlinthPatchCalendarSettings(idleTimeoutSeconds = target)
+                                                )
+                                            )
+                                        }
+                                    },
+                                    interactionSource = timeoutInteraction,
+                                    thumb = {
+                                        SliderDefaults.Thumb(
+                                            interactionSource = timeoutInteraction,
+                                            enabled = timeoutEnabled,
+                                            modifier = Modifier.height(28.dp)
+                                        )
+                                    },
+                                    track = { st ->
+                                        LinearWavyProgressIndicator(
+                                            progress = { st.coercedValueAsFraction },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 4.dp),
+                                            color = if (timeoutEnabled) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            amplitude = { 0f }
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }

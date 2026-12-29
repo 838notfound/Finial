@@ -1253,6 +1253,9 @@ class PlinthApiClient(
             if (clock.deskBrightness != null && clock.deskBrightness !in 1..100) {
                 return PlinthResult.ApiError(400, "validation_error", "'clock.deskBrightness' must be 1..100")
             }
+            if (clock.cornerRadiusDp != null && clock.cornerRadiusDp !in 2..12) {
+                return PlinthResult.ApiError(400, "validation_error", "'clock.cornerRadiusDp' must be 2..12")
+            }
         }
         req.calendar?.let { cal ->
             if (cal.lookahead != null && cal.lookahead !in VALID_LOOKAHEADS) {
@@ -1260,6 +1263,9 @@ class PlinthApiClient(
             }
             if (cal.syncIntervalMinutes != null && cal.syncIntervalMinutes !in VALID_SYNC_INTERVALS) {
                 return PlinthResult.ApiError(400, "validation_error", "'calendar.syncIntervalMinutes' must be 0, 30, 60, or 180")
+            }
+            if (cal.idleTimeoutSeconds != null && cal.idleTimeoutSeconds !in 5..120) {
+                return PlinthResult.ApiError(400, "validation_error", "'calendar.idleTimeoutSeconds' must be 5..120")
             }
         }
         req.ambient?.let { amb ->

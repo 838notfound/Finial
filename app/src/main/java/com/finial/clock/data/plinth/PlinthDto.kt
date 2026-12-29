@@ -342,7 +342,11 @@ data class PlinthClockSettingsDto(
     val fontAxes: Map<String, Map<String, Float>> = emptyMap(),
     val supportedFontAxes: Map<String, List<PlinthFontAxisSpecDto>> = emptyMap(),
     val burnInShift: Boolean = true,
-    val deskBrightness: Int = 50
+    val autoBrightness: Boolean = false,
+    val deskBrightness: Int = 50,
+    val mediaPrioritizePage: Boolean = true,
+    val roundedCorners: Boolean = true,
+    val cornerRadiusDp: Int = 6
 ) {
     fun toDomain(): PlinthClockSettings {
         val normalizedSupported = supportedFontAxes.entries.associate { (fontKey, list) ->
@@ -366,7 +370,11 @@ data class PlinthClockSettingsDto(
             fontAxes = normalizedAxes,
             supportedFontAxes = normalizedSupported,
             burnInShift = burnInShift,
-            deskBrightness = deskBrightness.coerceIn(1, 100)
+            autoBrightness = autoBrightness,
+            deskBrightness = deskBrightness.coerceIn(1, 100),
+            mediaPrioritizePage = mediaPrioritizePage,
+            roundedCorners = roundedCorners,
+            cornerRadiusDp = cornerRadiusDp.coerceIn(2, 12)
         )
     }
 }
@@ -379,7 +387,9 @@ data class PlinthCalendarSettingsDto(
     val includeUndatedTasks: Boolean = true,
     val weekStartMonday: Boolean = true,
     val syncIntervalMinutes: Int = 60,
-    val hiddenCalendarIds: List<String> = emptyList()
+    val hiddenCalendarIds: List<String> = emptyList(),
+    val idleTimeoutEnabled: Boolean = true,
+    val idleTimeoutSeconds: Int = 15
 ) {
     fun toDomain() = PlinthCalendarSettings(
         lookahead = lookahead,
@@ -388,7 +398,9 @@ data class PlinthCalendarSettingsDto(
         includeUndatedTasks = includeUndatedTasks,
         weekStartMonday = weekStartMonday,
         syncIntervalMinutes = syncIntervalMinutes,
-        hiddenCalendarIds = hiddenCalendarIds
+        hiddenCalendarIds = hiddenCalendarIds,
+        idleTimeoutEnabled = idleTimeoutEnabled,
+        idleTimeoutSeconds = idleTimeoutSeconds.coerceIn(5, 120)
     )
 }
 
@@ -561,7 +573,11 @@ data class PlinthPatchClockSettings(
     val applyFontToDate: Boolean? = null,
     val fontAxes: Map<String, Map<String, Float>>? = null,
     val burnInShift: Boolean? = null,
-    val deskBrightness: Int? = null
+    val autoBrightness: Boolean? = null,
+    val deskBrightness: Int? = null,
+    val mediaPrioritizePage: Boolean? = null,
+    val roundedCorners: Boolean? = null,
+    val cornerRadiusDp: Int? = null
 )
 
 @Serializable
@@ -572,7 +588,9 @@ data class PlinthPatchCalendarSettings(
     val includeUndatedTasks: Boolean? = null,
     val weekStartMonday: Boolean? = null,
     val syncIntervalMinutes: Int? = null,
-    val hiddenCalendarIds: List<String>? = null
+    val hiddenCalendarIds: List<String>? = null,
+    val idleTimeoutEnabled: Boolean? = null,
+    val idleTimeoutSeconds: Int? = null
 )
 
 @Serializable

@@ -1345,4 +1345,94 @@ class PlinthApiClientTest {
         assertTrue(nanErr is PlinthResult.ApiError)
         assertEquals(2, server.requestCount)
     }
+
+    @Test
+    fun `settings parses and validates v2_0_1 display and calendar idle timeout fields`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "clock": {
+                    "autoBrightness": true,
+                    "deskBrightness": 60,
+                    "mediaPrioritizePage": false,
+                    "roundedCorners": true,
+                    "cornerRadiusDp": 8
+                  },
+                  "calendar": {
+                    "idleTimeoutEnabled": true,
+                    "idleTimeoutSeconds": 30
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "clock": {
+                    "autoBrightness": false,
+                    "mediaPrioritizePage": true,
+                    "roundedCorners": false,
+                    "cornerRadiusDp": 4
+                  },
+                  "calendar": {
+                    "idleTimeoutEnabled": false,
+                    "idleTimeoutSeconds": 45
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val getRes = client.getSettings(endpoint, "1234")
+        assertTrue(getRes is PlinthResult.Success)
+        val ds = (getRes as PlinthResult.Success).data
+        assertTrue(ds.clock.autoBrightness)
+        assertFalse(ds.clock.mediaPrioritizePage)
+        assertTrue(ds.clock.roundedCorners)
+        assertEquals(8, ds.clock.cornerRadiusDp)
+        assertTrue(ds.calendar.idleTimeoutEnabled)
+        assertEquals(30, ds.calendar.idleTimeoutSeconds)
+        assertEquals("/api/v1/settings", server.takeRequest().path)
+
+        val patchRes = client.patchSettings(
+            endpoint = endpoint,
+            pin = "1234",
+            request = PlinthPatchSettingsRequest(
+                clock = PlinthPatchClockSettings(
+                    autoBrightness = false,
+                    mediaPrioritizePage = true,
+                    roundedCorners = false,
+                    cornerRadiusDp = 4
+                ),
+                calendar = PlinthPatchCalendarSettings(
+                    idleTimeoutEnabled = false,
+                    idleTimeoutSeconds = 45
+                )
+            )
+        )
+        assertTrue(patchRes is PlinthResult.Success)
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body.contains("\"autoBrightness\":false"))
+        assertTrue(body.contains("\"mediaPrioritizePage\":true"))
+        assertTrue(body.contains("\"roundedCorners\":false"))
+        assertTrue(body.contains("\"cornerRadiusDp\":4"))
+        assertTrue(body.contains("\"idleTimeoutEnabled\":false"))
+        assertTrue(body.contains("\"idleTimeoutSeconds\":45"))
+
+        val badRadius = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(clock = PlinthPatchClockSettings(cornerRadiusDp = 15))
+        )
+        assertTrue(badRadius is PlinthResult.ApiError)
+
+        val badTimeout = client.patchSettings(
+            endpoint, null,
+            PlinthPatchSettingsRequest(calendar = PlinthPatchCalendarSettings(idleTimeoutSeconds = 3))
+        )
+        assertTrue(badTimeout is PlinthResult.ApiError)
+        assertEquals(2, server.requestCount)
+    }
 }

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RoundedCorner
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -558,16 +559,72 @@ fun PlinthSettingsScreen(
                             }
                         )
 
+                        SettingsToggleRow(
+                            title = "Use system auto-brightness",
+                            subtitle = "Follow Android auto-brightness without affecting room-light auto-blackout",
+                            checked = clock.autoBrightness,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        clock = PlinthPatchClockSettings(autoBrightness = checked)
+                                    )
+                                )
+                            }
+                        )
+
                         SteppedPercentSlider(
                             label = "Desk brightness",
                             currentValue = clock.deskBrightness,
                             minValue = 1,
                             maxValue = 100,
                             unitSuffix = "%",
+                            enabled = !clock.autoBrightness,
                             onCommitValue = { target ->
                                 viewModel.patchDeviceSettings(
                                     PlinthPatchSettingsRequest(
                                         clock = PlinthPatchClockSettings(deskBrightness = target)
+                                    )
+                                )
+                            }
+                        )
+
+                        SettingsToggleRow(
+                            title = "Prioritize Media page when playing",
+                            subtitle = "Place Media beside Clock during active playback and move Calendar further",
+                            checked = clock.mediaPrioritizePage,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        clock = PlinthPatchClockSettings(mediaPrioritizePage = checked)
+                                    )
+                                )
+                            }
+                        )
+
+                        SettingsToggleRow(
+                            title = "Slightly rounded corners",
+                            subtitle = "Soften sharp card, button, and highlight corners on Plinth",
+                            checked = clock.roundedCorners,
+                            onCheckedChange = { checked ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        clock = PlinthPatchClockSettings(roundedCorners = checked)
+                                    )
+                                )
+                            }
+                        )
+
+                        SteppedPercentSlider(
+                            label = "Corner rounding",
+                            currentValue = clock.cornerRadiusDp,
+                            minValue = 2,
+                            maxValue = 12,
+                            unitSuffix = "dp",
+                            enabled = clock.roundedCorners,
+                            onCommitValue = { target ->
+                                viewModel.patchDeviceSettings(
+                                    PlinthPatchSettingsRequest(
+                                        clock = PlinthPatchClockSettings(cornerRadiusDp = target)
                                     )
                                 )
                             }
@@ -1490,7 +1547,8 @@ private fun SteppedPercentSlider(
     maxValue: Int,
     unitSuffix: String,
     onCommitValue: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val span = (maxValue - minValue).coerceAtLeast(1)
     val serverFraction = ((currentValue - minValue).toFloat() / span.toFloat()).coerceIn(0f, 1f)
@@ -1524,23 +1582,32 @@ private fun SteppedPercentSlider(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = if (unitSuffix == "%") Icons.Rounded.BrightnessMedium else Icons.Rounded.NightsStay,
+                    imageVector = when (unitSuffix) {
+                        "%" -> Icons.Rounded.BrightnessMedium
+                        "dp" -> Icons.Rounded.RoundedCorner
+                        else -> Icons.Rounded.NightsStay
+                    },
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(text = label, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Text(
                 text = "$displayedInt$unitSuffix",
                 style = MaterialTheme.typography.titleSmallEmphasized.tabular(),
-                color = MaterialTheme.colorScheme.primary
+                color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
         val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         Slider(
             state = sliderState,
+            enabled = enabled,
             onValueChange = { fraction ->
                 isDragging = true
                 sliderState.value = fraction
@@ -1557,6 +1624,7 @@ private fun SteppedPercentSlider(
             thumb = {
                 SliderDefaults.Thumb(
                     interactionSource = interaction,
+                    enabled = enabled,
                     modifier = Modifier.height(28.dp)
                 )
             },
@@ -1566,7 +1634,7 @@ private fun SteppedPercentSlider(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     amplitude = { 0f }
                 )
